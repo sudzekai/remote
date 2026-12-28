@@ -25,9 +25,17 @@ var assets embed.FS
 const armBundle = "Remote-Linux-arm64.tar.gz"
 const api = "/api/updates/v1/"
 
+type download struct {
+	URL      string `json:"url"`
+	Size     int64  `json:"size"`
+	Modified bool   `json:"modified"`
+}
+
 type change struct {
-	Version string   `json:"version"`
-	Notes   []string `json:"notes"`
+	Windows *download `json:"windows,omitempty"`
+	Linux   *download `json:"linux,omitempty"`
+	Version string    `json:"version"`
+	Notes   []string  `json:"notes"`
 }
 type pageData struct {
 	Version, WindowsSize, LinuxSize string
@@ -74,6 +82,16 @@ func respond(data []byte, kind string) http.HandlerFunc {
 func sizeMB(n int64) string {
 	return strings.Replace(fmt.Sprintf("%.1f", float64(n)/1048576), ".", ",", 1)
 }
+func archive(root, version, platform, name string) *download {
+	path := filepath.Join(root, version, name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil
+	}
+	_, err = os.Stat(path + ".modified")
+	return &download{api + platform + "/" + version, info.Size(), err == nil}
+}
+
 func serveUpdates(root, version string) (http.Handler, error) {
 	if !semver.MatchString(version) {
 		return nil, errors.New("invalid version")
@@ -105,6 +123,17 @@ func serveUpdates(root, version string) (http.Handler, error) {
 	if history[0].Version != version || strings.TrimSpace(strings.SplitN(strings.ReplaceAll(string(notes), "\r\n", "\n"), "\n## ", 2)[0]) != manifest.Notes {
 		return nil, errors.New("release notes mismatch")
 	}
+	available := make(map[string]bool)
+	for i := range history {
+		row := &history[i]
+		row.Windows = archive(root, row.Version, "windows-x64", bundle)
+		row.Linux = archive(root, row.Version, "linux-arm64", armBundle)
+		for _, file := range []*download{row.Windows, row.Linux} {
+			if file != nil {
+				available[file.URL] = true
+			}
+		}
+	}
 	tmpl, e := template.ParseFS(assets, "site/index.html")
 	if e != nil {
 		return nil, e
@@ -133,7 +162,7 @@ func serveUpdates(root, version string) (http.Handler, error) {
 	mux.HandleFunc("GET "+api+"{platform}/{version}", func(w http.ResponseWriter, r *http.Request) {
 		v := r.PathValue("version")
 		name := map[string]string{"windows-x64": bundle, "linux-arm64": armBundle}[r.PathValue("platform")]
-		if !semver.MatchString(v) || newer(v, version) || name == "" {
+		if name == "" || !semver.MatchString(v) || !available[api+r.PathValue("platform")+"/"+v] {
 			http.NotFound(w, r)
 			return
 		}

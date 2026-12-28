@@ -51,17 +51,40 @@ func TestSite(t *testing.T) {
 	signed.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed.message()))
 	raw, _ := json.Marshal(signed)
 	write("latest.json", string(raw))
+	old := filepath.Join(root, "1.0.0")
+	if err := os.Mkdir(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for file, data := range map[string]string{bundle: "legacy", bundle + ".modified": "", armBundle: ""} {
+		if err := os.WriteFile(filepath.Join(old, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	h, e := serveUpdates(root, v)
 	if e != nil {
 		t.Fatal(e)
 	}
-	for path, status := range map[string]int{"/": 200, "/static/remote.svg": 200, api + "latest": 200, api + "versions": 200, api + "windows-x64/" + v: 206, api + "linux-arm64/" + v: 200, api + "linux-arm64/3.0.0": 404, api + "windows-x64/invalid": 404, api + "other/" + v: 404, "/static/index.html": 404, "/api/updates/v1/": 404} {
+	for path, status := range map[string]int{
+		api + "windows-x64/1.0.0": 200, api + "linux-arm64/1.0.0": 404,
+		"/": 200, "/static/remote.svg": 200, api + "latest": 200, api + "versions": 200, api + "windows-x64/" + v: 206, api + "linux-arm64/" + v: 200, api + "linux-arm64/3.0.0": 404, api + "windows-x64/invalid": 404, api + "other/" + v: 404, "/static/index.html": 404, "/api/updates/v1/": 404} {
 		r := httptest.NewRequest("GET", path, nil)
 		if status == 206 {
 			r.Header.Set("Range", "bytes=0-2")
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
+		if path == "/" || path == api+"versions" {
+			body := w.Body.String()
+			if !strings.Contains(body, api+"windows-x64/1.0.0") || strings.Contains(body, api+"linux-arm64/1.0.0") {
+				t.Fatal("archive links", path)
+			}
+			if path == "/" && !strings.Contains(body, "Изменённый архив клиента") {
+				t.Fatal("missing archive notice")
+			}
+		}
+		if path == api+"windows-x64/1.0.0" && w.Body.String() != "legacy" {
+			t.Fatal("wrong version")
+		}
 		if w.Code != status || status == 206 && w.Body.String() != "arc" || path == "/" && strings.Contains(w.Body.String(), "<img src=x>") {
 			t.Fatal(path, w.Code)
 		}

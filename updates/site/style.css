@@ -86,3 +86,11 @@ footer .brand{margin-right:auto;font-size:20px}
 @media(max-width:920px){.hero{grid-template-columns:1fr;justify-items:center;gap:42px;text-align:center;padding:50px 0}.demo,.intro{width:min(100%,600px)}.badge,.help,.intro p{margin-inline:auto}.actions a{text-align:left;padding:14px 19px;gap:14px}.actions i:last-child{display:block}h1{font-size:clamp(38px,8vw,60px)}.tools{flex-wrap:wrap}.filters{width:100%;margin-top:10px}label,input{flex:1;min-width:0}.history{padding-top:40px}}
 @media(max-width:650px){nav{height:66px;gap:12px;font-size:13px}.brand{margin-right:auto;font-size:21px;gap:7px}.brand img{width:29px;height:29px}.git{margin-left:5px}.git span,.git i:last-child,.navlink[href="#download"]{display:none}.hero{padding:39px 0;gap:32px}.intro p{font-size:15px}.actions{flex-direction:column;gap:10px}.actions a{width:100%;font-size:16px;padding:13px 20px}.actions small{font-size:12px}.window{border-radius:15px;padding:0 8px 9px}.titlebar{padding:8px 4px;font-size:11px}.titlebar img{width:16px}.stream{padding:8px}.stream span{font-size:10px}.controls{gap:6px;margin-top:9px}.controls i{font-size:14px;padding:9px;border-radius:9px}.faces b{width:31px;height:31px;font-size:11px}h2{font-size:25px}.filters{flex-wrap:wrap;gap:10px}label{min-width:100%}.tabs{width:100%}.tabs button{flex:1}summary{padding:15px;gap:10px}summary strong{font-size:17px}summary span{font-size:11px}ul{font-size:14px;padding:0 14px 17px 30px}footer .wrap{gap:12px;font-size:12px}footer .brand{font-size:16px}.history{padding-bottom:40px}}
 
+
+.archives{display:flex;flex-wrap:wrap;gap:10px;padding:0 24px 22px}
+.archives a{display:inline-flex;align-items:center;gap:9px;padding:10px 14px;border:1px solid #49405f;background:#302a41;border-radius:11px;font-size:14px;font-weight:700}
+.archives i{color:#c3afff;font-size:16px}
+.archives small{font-weight:500;color:#cec5e7;font-size:12px}
+.archives a:hover,.archives a:focus-visible{background:#453661;border-color:var(--accent)}
+.archive-note{color:var(--muted);font-size:13px;line-height:1.55;margin:-6px 24px 20px}
+@media(max-width:540px){.archives{padding:0 15px 18px}.archives a{flex:1 1 100%}.archives small{margin-left:auto}.archive-note{margin-inline:15px}}

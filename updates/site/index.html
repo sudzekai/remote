@@ -37,7 +37,16 @@
 {{range $idx,$row:=.Versions}}
 <details id="v{{$row.Version}}" data-version="{{$row.Version}}" {{if eq $idx 0}}open{{end}}>
 <summary><strong>v{{$row.Version}}</strong>{{if eq $idx 0}}<span>Последняя версия</span>{{end}}<i>&#xf282;</i></summary>
-<ul>{{range $row.Notes}}<li>{{.}}</li>{{end}}</ul></details>
+<ul>{{range $row.Notes}}<li>{{.}}</li>{{end}}</ul>
+{{if or $row.Windows $row.Linux}}
+<div class="archives">
+{{with $row.Windows}}<a href="{{.URL}}" download aria-label="Скачать клиент {{$row.Version}} для Windows x64"><i aria-hidden="true">&#xf30a;</i>Клиент <small>Windows x64</small></a>{{end}}
+{{with $row.Linux}}<a href="{{.URL}}" download aria-label="Скачать сервер {{$row.Version}} для Linux ARM64"><i aria-hidden="true">&#xf30a;</i>Сервер <small>Linux ARM64</small></a>{{end}}
+</div>
+{{with $row.Windows}}{{if .Modified}}<p class="archive-note">Изменённый архив клиента. Адреса заменены примерами, путь сборки обезличен. Добавьте свой сервер вручную. Автообновление недоступно.</p>{{end}}{{end}}
+{{with $row.Linux}}{{if .Modified}}<p class="archive-note">Изменённый архив сервера. Перед установкой замените демонстрационные адреса и имя пользователя в настройках и скриптах.</p>{{end}}{{end}}
+{{end}}
+</details>
 {{end}}
 <p id="empty" role="status" hidden>По вашему запросу ничего не найдено.</p>
 </section>
