@@ -14,6 +14,7 @@ class Updates:public QObject {
     Q_PROPERTY(QString notes READ notes NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
+    QTimer periodicCheck;
     QProcess job;
     QString next,message,changes;
     bool running=false,installing=false;
@@ -67,6 +68,9 @@ public:
             temp->setAutoRemove(false);
             QCoreApplication::exit(0);
         });
+        connect(&periodicCheck,&QTimer::timeout,this,&Updates::check);
+        periodicCheck.setTimerType(Qt::PreciseTimer);
+        periodicCheck.start(5*60*1000);
         QTimer::singleShot(0,this,&Updates::check);
     }
     ~Updates(){if(job.state()!=QProcess::NotRunning){job.kill();job.waitForFinished();}}

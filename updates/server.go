@@ -32,6 +32,7 @@ type download struct {
 }
 
 type change struct {
+	Title   string    `json:"title,omitempty"`
 	Windows *download `json:"windows,omitempty"`
 	Linux   *download `json:"linux,omitempty"`
 	Version string    `json:"version"`
@@ -55,6 +56,12 @@ func changes(data []byte) ([]change, error) {
 				return nil, errors.New("invalid version order")
 			}
 			list = append(list, change{Version: v})
+		} else if strings.HasPrefix(line, "### ") && len(list) > 0 {
+			last := &list[len(list)-1]
+			if last.Title != "" || len(last.Notes) > 0 {
+				return nil, errors.New("invalid release title")
+			}
+			last.Title = strings.TrimSpace(strings.TrimPrefix(line, "### "))
 		} else if strings.HasPrefix(line, "- ") && len(list) > 0 {
 			last := &list[len(list)-1]
 			last.Notes = append(last.Notes, strings.TrimPrefix(line, "- "))

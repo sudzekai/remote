@@ -30,6 +30,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QScreen>
 #include "compat.h"
 #include <QSslSocket>
 #include <QHostAddress>
@@ -641,11 +642,18 @@ public:
     Q_INVOKABLE void send(QVariantMap data){
         if(socket&&upgraded)socket->write(QJsonDocument::fromVariant(data).toJson(QJsonDocument::Compact)+'\n');
     }
-    Q_INVOKABLE void keepOverlay(QWindow *window){
-        if(!window)return;
+    Q_INVOKABLE void keepOverlay(QWindow *window,int edge,int offset){
+        if(!window||!window->isVisible()||!window->screen())return;
+        const QRect area=window->screen()->availableGeometry().adjusted(12,12,-12,-12);
+        const int dx=qMax(0,area.width()-window->width()),dy=qMax(0,area.height()-window->height());
+        const int percent=qBound(0,offset,100);
+        const QPoint pos=area.topLeft()+QPoint(edge<2?edge*dx:dx*percent/100,
+                                              edge<2?dy*percent/100:(edge-2)*dy);
+        if(window->position()!=pos)window->setPosition(pos);
         auto hwnd=reinterpret_cast<HWND>(window->winId());
         if(IsIconic(hwnd)||!IsWindowVisible(hwnd))ShowWindow(hwnd,SW_SHOWNOACTIVATE);
-        SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        if(!(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)||GetWindow(hwnd,GW_HWNDPREV))
+            SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
     }
     Q_INVOKABLE void requestFrame(QString key){
         if(!joined||!streams.contains(key)||!key.startsWith('V'))return;

@@ -14,7 +14,7 @@
 <main>
 <section id="download"><div class="wrap hero">
 <div class="intro">
-<a class="badge" href="#v{{.Version}}"><b></b>Remote {{.Version}}<i>&#xf144;</i></a>
+<a class="badge" href="#v{{.Version}}"><b></b>Remote {{.Version}}{{with (index .Versions 0).Title}} · {{.}}{{end}}<i>&#xf144;</i></a>
 <h1>Свой сервер.<br><em>Своя компания.</em></h1>
 <p>Голосовой и текстовый чат, видеозвонки и демонстрация экрана до 1440p при 60 FPS. Разверните Remote на своём сервере и пригласите друзей.</p>
 <div class="actions">
@@ -36,7 +36,7 @@
 <label><i>&#xf52a;</i><input id="query" type="search" aria-label="Поиск по версиям и изменениям" placeholder="Поиск по изменениям"></label></div></div>
 {{range $idx,$row:=.Versions}}
 <details id="v{{$row.Version}}" data-version="{{$row.Version}}" {{if eq $idx 0}}open{{end}}>
-<summary><strong>v{{$row.Version}}</strong>{{if eq $idx 0}}<span>Последняя версия</span>{{end}}<i>&#xf282;</i></summary>
+<summary><strong>v{{$row.Version}}{{with $row.Title}} · {{.}}{{end}}</strong>{{if eq $idx 0}}<span>Последняя версия</span>{{end}}<i>&#xf282;</i></summary>
 <ul>{{range $row.Notes}}<li>{{.}}</li>{{end}}</ul>
 {{if or $row.Windows $row.Linux}}
 <div class="archives">

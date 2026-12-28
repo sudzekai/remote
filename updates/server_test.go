@@ -14,6 +14,10 @@ import (
 )
 
 func TestHistory(t *testing.T) {
+	list, err := changes([]byte("## 2.7.7\n### Кто говорит\n- item\n## 2.7.6\n- old"))
+	if err != nil || len(list) != 2 || list[0].Title != "Кто говорит" || list[1].Title != "" {
+		t.Fatal("release titles", err)
+	}
 	for _, s := range []string{"", "## 1.0.0", "## invalid\n- a", "## 1.0.0\n- text\n## 2.0.0\n- later", "## 1.0.0\n- a\n## 1.0.0\n- b"} {
 		if _, e := changes([]byte(s)); e == nil {
 			t.Fatal(s)

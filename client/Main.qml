@@ -201,8 +201,10 @@ ApplicationWindow {
     property bool ptt:!!hub.sound("ptt",0)
     property bool talking:false
     property bool overlayEnabled:!!hub.sound("overlay",0)
-    property int corner:hub.sound("corner",0)
-    property int transparency:Math.max(0,Math.min(90,hub.sound("overlayTransparency",0)))
+    readonly property int oldCorner:hub.sound("corner",0)
+    property int overlayEdge:Math.max(0,Math.min(3,hub.sound("overlayEdge",oldCorner%2)))
+    property int edgeOffset:Math.max(0,Math.min(100,hub.sound("edgeOffset",oldCorner<2?0:100)))
+    property int transparency:Math.max(0,Math.min(90,hub.sound("overlayTransparency",50)))
     property var speakers:[]
     property var shortcuts:[hub.sound("key0",845),hub.sound("key1",836),hub.sound("key2",86)]
     property int captureKey:-1
@@ -213,24 +215,39 @@ ApplicationWindow {
     }
     Timer {interval:75;running:joined;repeat:true;onTriggered:win.speakers=hub.speakers()}
     Window {
-        id:voiceOverlay;transientParent:null;opacity:1-win.transparency/100
+        id:voiceOverlay;transientParent:null;title:"Remote · Оверлей"
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowTransparentForInput|Qt.WindowDoesNotAcceptFocus
         color:"transparent";visible:overlayEnabled&&joined&&voicePeople.length>0
-        width:262;height:Math.min(Screen.height-100,voicePeople.length*49+12)
-        Timer {interval:1200;repeat:true;running:overlayEnabled&&joined&&voicePeople.length>0;onTriggered:hub.keepOverlay(voiceOverlay)}
-        x:corner%2===0?18:Screen.width-width-18
-        y:corner<2?24:Screen.height-height-65
+        width:262;height:Math.min(Screen.height-36,voicePeople.length*49+12)
+        function place(){if(visible)hub.keepOverlay(voiceOverlay,win.overlayEdge,win.edgeOffset)}
+        onVisibleChanged:if(visible)Qt.callLater(place)
+        onHeightChanged:if(visible)Qt.callLater(place)
+        Connections {
+            target:win
+            function onOverlayEdgeChanged(){voiceOverlay.place()}
+            function onEdgeOffsetChanged(){voiceOverlay.place()}
+        }
+        Timer {interval:250;repeat:true;running:voiceOverlay.visible;onTriggered:voiceOverlay.place()}
         Column {
             anchors.fill:parent;anchors.margins:6;spacing:5
             Repeater {
                 model:voiceOverlay.visible?voicePeople:[]
-                Rectangle {
-                    width:250;height:44;radius:14;color:Qt.alpha(surface,.94)
-                    RowLayout {
-                        anchors.fill:parent;anchors.margins:6;spacing:10
-                        Photo {uid:modelData.id;nick:modelData.name;width:32;height:32}
-                        LabelText {text:modelData.name;Layout.fillWidth:true;color:ink;font.weight:Font.DemiBold}
-                        VoiceState {who:modelData;overlayMode:true}
+                Item {
+                    required property var modelData
+                    id:overlayRow
+                    width:250;height:44
+                    opacity:win.speakers.includes(modelData.id)?1:1-win.transparency/100
+                    layer.enabled:opacity<1
+                    Behavior on opacity {NumberAnimation {duration:100}}
+                    Row {
+                        anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter;spacing:7
+                        Photo {uid:overlayRow.modelData.id;nick:overlayRow.modelData.name;width:32;height:32}
+                        LabelText {
+                            anchors.verticalCenter:parent.verticalCenter
+                            text:overlayRow.modelData.name;width:Math.min(implicitWidth,overlayRow.width-46-overlayIcons.width)
+                            color:"white";style:Text.Outline;styleColor:"#b0000000";font.weight:Font.DemiBold
+                        }
+                        VoiceState {id:overlayIcons;anchors.verticalCenter:parent.verticalCenter;who:overlayRow.modelData;overlayMode:true}
                     }
                 }
             }
@@ -2215,7 +2232,21 @@ ApplicationWindow {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                     visible:soundDialog.tab==="Оверлей";spacing:9
                     RemoteCheck {text:"Показывать участников поверх окон";checked:overlayEnabled;onClicked:{overlayEnabled=checked;hub.option("overlay",checked?1:0)}}
-                    Picker {Layout.fillWidth:true;model:["Слева вверху","Справа вверху","Слева внизу","Справа внизу"];currentIndex:corner;onActivated:{corner=currentIndex;hub.option("corner",corner)}}
+                    Picker {
+                        Layout.fillWidth:true;model:["Левый край","Правый край","Верхний край","Нижний край"]
+                        currentIndex:win.overlayEdge
+                        onActivated:{win.overlayEdge=currentIndex;hub.option("overlayEdge",currentIndex)}
+                    }
+                    RowLayout {
+                        Layout.fillWidth:true;spacing:12
+                        LabelText {text:win.overlayEdge<2?"От верха":"От левого края"}
+                        Level {
+                            from:0;to:100;stepSize:1;value:win.edgeOffset;Layout.fillWidth:true
+                            Accessible.name:"Положение вдоль края экрана"
+                            onMoved:{win.edgeOffset=Math.round(value);hub.option("edgeOffset",win.edgeOffset)}
+                        }
+                        LabelText {text:win.edgeOffset+" %";Layout.preferredWidth:48;horizontalAlignment:Text.AlignRight}
+                    }
                     RowLayout {
                         Layout.fillWidth:true;spacing:12
                         LabelText {text:"Прозрачность"}
@@ -2226,7 +2257,7 @@ ApplicationWindow {
                         }
                         LabelText {text:win.transparency+" %";Layout.preferredWidth:48;horizontalAlignment:Text.AlignRight}
                     }
-                    LabelText {text:"Зелёная рамка показывает, кто говорит.";color:dim}
+                    LabelText {text:"Аватар и имя говорящего остаются непрозрачными.";color:dim}
                 }
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
