@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #define NOMINMAX
 #include <windows.h>
 #include <dpapi.h>
@@ -167,13 +168,30 @@ class Bridge : public QObject {
     }
     Audio audio{settings};
     Audio preview{settings}; // Local output only. Never connected to the transport.
-    const QList<QAudioDevice> inputs=QMediaDevices::audioInputs(),outputs=QMediaDevices::audioOutputs();
+    QMediaDevices mediaDevices;
+    QList<QAudioDevice> inputs=QMediaDevices::audioInputs(),outputs=QMediaDevices::audioOutputs();
     int savedDevice(bool out)const{
         const auto &list=out?outputs:inputs;
         auto id=settings.value(out?"sound/output":"sound/input").toByteArray();
         for(int i=0;i<list.size();++i)if(list[i].id()==id)return i+1;
         return 0;
     }
+    QString timeKey;
+    qint64 previousMs=0,checkpointMs=0;
+    QElapsedTimer sessionClock;
+    void recordVoice(bool active){
+        if(active==sessionClock.isValid())return;
+        if(active){
+            sessionClock.start();
+            checkpointMs=0;
+        }else{
+            previousMs+=sessionClock.elapsed();
+            sessionClock.invalidate();
+            settings.setValue(timeKey,previousMs);
+            settings.sync();
+        }
+    }
+    bool awake=false;
     Video video,webcam;
     std::map<QString,std::unique_ptr<Video>> remoteVideo;
     QSet<QString> streams;
@@ -221,6 +239,8 @@ class Bridge : public QObject {
                 auto sid=obj["serverId"].toString();
                 if(!sid.isEmpty()&&sid!="legacy")scope+="/"+sid;
                 cacheScope=scope+"/"+user; audio.identity(scope,user);
+                timeKey="voiceMs/"+QString::fromLatin1(cacheScope.toUtf8().toHex());
+                previousMs=qMax<qint64>(0,settings.value(timeKey).toLongLong());
                 const auto previousKey=pendingKey;
                 auto scoped=accountKey(loginAddress,loginTls,loginName,sid.isEmpty()?obj["name"].toString():"remote-server-id:"+sid+":saved-account-version-2");
                 if(scoped!=pendingKey&&!protectedPassword.isEmpty()){
@@ -255,12 +275,15 @@ class Bridge : public QObject {
                     src->maxRate=1000000*std::clamp(l["Mbps"].toInt(24),1,24);
                 }
                 audio.presence(obj["list"].toVariant().toList());
+                bool inRoom=false;
                 QSet<QString> now;
                 for(auto entry:obj["list"].toArray()){
                     const auto m=entry.toObject();const auto id=m["id"].toString();
+                    if(id==user)inRoom=m["voice"].toBool();
                     if(m["screen"].toBool())now.insert("V"+id);
                     if(m["camera"].toBool())now.insert("C"+id);
                 }
+                recordVoice(joined&&inRoom);
                 if(streams.contains("V"+user)&&!now.contains("V"+user)&&video.sharing){
                     video.stop();audio.stopDesktop();emit ended();
                 }
@@ -283,7 +306,32 @@ class Bridge : public QObject {
         }
     }
 public:
+    ~Bridge() override {recordVoice(false);keepAwake(false);}
+    Q_INVOKABLE QVariantList voiceTime(){
+        const auto ms=sessionClock.isValid()?sessionClock.elapsed():0;
+        if(ms-checkpointMs>=30000){
+            checkpointMs=ms;
+            settings.setValue(timeKey,previousMs+ms);
+            settings.sync();
+        }
+        return {ms/1000,(previousMs+ms)/1000};
+    }
+    Q_INVOKABLE void keepAwake(bool enable){
+        if(awake==enable)return;
+        if(SetThreadExecutionState(ES_CONTINUOUS|(enable?(ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED):0)))
+            awake=enable;
+    }
     explicit Bridge(Tray &controller):tray(controller){
+        connect(&mediaDevices,&QMediaDevices::audioInputsChanged,this,[this]{
+            inputs=QMediaDevices::audioInputs();
+            emit devicesChanged(false,true);
+        });
+        connect(&mediaDevices,&QMediaDevices::audioOutputsChanged,this,[this]{
+            outputs=QMediaDevices::audioOutputs();
+            auto d=outputs.value(savedDevice(true)-1);
+            bool ok=audio.selectOutput(d)&&preview.selectOutput(d);
+            emit devicesChanged(true,ok);
+        });
         configureKeys();
         connect(&keyPoll,&QTimer::timeout,this,[this]{
             if(!joined)return;
@@ -350,6 +398,7 @@ public:
     Q_INVOKABLE void setNight(bool on){settings.setValue("night",on);}
     Q_INVOKABLE void save(QString s){settings.setValue("servers",s);settings.sync();}
     Q_INVOKABLE void closeRoom(QString why){
+        recordVoice(false);keepAwake(false);previousMs=0;
         posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();finishFile({});
         nextPassword.clear();currentKey.clear();joined=false;preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
         if(socket){auto s=socket;socket=nullptr;s->disconnect(this);s->abort();s->deleteLater();}
@@ -616,7 +665,7 @@ public:
         };
     }
     Q_INVOKABLE int screenVolume(QString id){return audio.level("screen/"+id);}
-    Q_INVOKABLE void screenGain(QString id,int value){audio.screenGain(id,value);}
+    Q_INVOKABLE void screenGain(QString id,int value){audio.screenGain(id,value);emit screenLevelChanged(id,screenVolume(id));}
     Q_INVOKABLE void detachSink(QVideoSink *sink){
         video.detach(sink);webcam.detach(sink);
         for(auto &[key,source]:remoteVideo)source->detach(sink);
@@ -664,6 +713,7 @@ public:
             if(!preview.selectOutput(d)){audio.selectOutput(outputs.value(savedDevice(true)-1));return false;}
         }
         settings.setValue(out?"sound/output":"sound/input",d.id());
+        settings.sync();
         return true;
     }
     Q_INVOKABLE void levels(int gain,int db){
@@ -696,7 +746,7 @@ public:
     Q_INVOKABLE bool join(bool on,bool mutedOutput){
         if(on)audio.deafen(mutedOutput);
         if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
-        if(!on){stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+        if(!on){recordVoice(false);keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
         joined=on;
         if(!on||mutedOutput)send({{"op","mute"},{"value",true}});
         send({{"op","voice"},{"value",on},{"deaf",mutedOutput}});
@@ -719,6 +769,8 @@ public:
         video.stop();audio.stopDesktop();emit ended();
     }
 signals:
+    void devicesChanged(bool output,bool ok);
+    void screenLevelChanged(QString id,int value);
     void shortcut(int index,bool down);
     void confirmPaste(QStringList names,QString preview);
     void latency(int ms);

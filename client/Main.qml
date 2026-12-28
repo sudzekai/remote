@@ -103,6 +103,13 @@ ApplicationWindow {
     }
     property bool joined:false
     property bool presenting:false
+    onPresentingChanged:watchDelay.restart()
+    onVisibilityChanged:if(watchDelay)watchDelay.restart()
+    property var voiceTimes:[0,0]
+    function clockText(seconds){
+        return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":")
+    }
+    Timer {interval:1000;running:joined;repeat:true;triggeredOnStart:true;onTriggered:voiceTimes=hub.voiceTime()}
     property bool cameraOn:false
     property var feeds:[]
     property string focusFeed:""
@@ -126,7 +133,7 @@ ApplicationWindow {
     Timer {
         id:watchDelay;interval:85
         onTriggered:{
-            if(!joined){previewQueue=[];return}
+            if(!joined){hub.keepAwake(false);previewQueue=[];return}
             const live=[]
             if(voiceSpace&&!adminPanel.visible&&win.visible){
                 for(const p of voicePeople){
@@ -136,6 +143,7 @@ ApplicationWindow {
                     }else if(p.camera)live.push("C"+p.id)
                 }
             }
+            hub.keepAwake(presenting||(win.visibility!==Window.Minimized&&live.some(k=>k[0]==="V")))
             hub.send({op:"watch",live:live,stills:previewQueue})
             previewQueue=[]
         }
@@ -166,7 +174,7 @@ ApplicationWindow {
             shots=remaining;feeds=keys;showCamera={};watchDelay.restart()
         }
     }
-    onJoinedChanged:{if(!joined)backToChat();syncFeeds()}
+    onJoinedChanged:{if(!joined){backToChat();voiceTimes=hub.voiceTime()}syncFeeds()}
     onPeopleChanged:syncFeeds()
     function enlarge(key){
         if(videoFull){setVideoFull(false);return}
@@ -230,8 +238,14 @@ ApplicationWindow {
     }
 
     property bool rn:hub.sound("noise",1)!==0
-    readonly property string micName:hub.inputId(device.currentIndex)
-    readonly property bool krisp:hub.isKrisp(device.currentIndex)
+    property int inputRevision:0
+    readonly property string micName:{const revision=inputRevision;return hub.inputId(device.currentIndex)}
+    readonly property bool krisp:{const revision=inputRevision;return hub.isKrisp(device.currentIndex)}
+    function refreshMic(){
+        ++inputRevision
+        if(soundDialog.testing)soundDialog.startTest()
+        else if(joined&&!deaf&&!micMuted)updateMic(true)
+    }
     property string metrics:""
     property string notice:""
     property string transferStatus:""
@@ -255,6 +269,20 @@ ApplicationWindow {
         contentItem:LabelText {
             text:box.text;leftPadding:box.indicator.width+box.spacing
             verticalAlignment:Text.AlignVCenter;color:ink
+        }
+    }
+    component ScreenLevel: Level {
+        id:screenSlider
+        required property string member
+        Layout.fillWidth:true;from:0;to:400;live:true
+        value:hub.screenVolume(member)
+        onMoved:hub.screenGain(member,Math.round(value))
+        Accessible.name:"Громкость демонстрации"
+        Connections {
+            target:hub
+            function onScreenLevelChanged(id,level){
+                if(id===screenSlider.member&&!screenSlider.pressed)screenSlider.value=level
+            }
         }
     }
     component Level: Slider {
@@ -764,6 +792,13 @@ ApplicationWindow {
     }
     Connections {
         id:roomEvents;target: hub
+        function onDevicesChanged(out,ok){
+            const picker=out?outputPicker:device
+            picker.model=hub.devices(out)
+            picker.currentIndex=hub.deviceIndex(out)
+            if(!out)refreshMic()
+            if(!ok)notice="Устройство вывода недоступно. Проверьте настройки звука."
+        }
         function onShortcut(index,down){
             if(index===2){talking=down;return}
             if(!joined||soundDialog.visible||adminPanel.visible||captureKey>=0)return
@@ -853,6 +888,7 @@ ApplicationWindow {
             case "welcome":
                 persist(m)
                 busy=false;connected=true;admin=m.admin;creator=!!m.creator;me=m.id;serverName=m.name
+                voiceTimes=hub.voiceTime()
                 acceptLogin(m.id,!!m.remembered)
                 password.clear();inviteInput.clear();registerMode=false
                 Qt.callLater(()=>composer.forceActiveFocus())
@@ -1014,12 +1050,26 @@ ApplicationWindow {
                         }
                         RowLayout {
                             visible:person.who.voice&&person.who.id!==me;Layout.fillWidth:true
+                            LabelText {visible:!!person.who.screen;text:"Голос";color:dim;font.pixelSize:12;Layout.preferredWidth:42}
                             Level {id:personal;enabled:!win.localMuted(person.who.id);objectName:"personalVolume";Layout.fillWidth:true;from:0;to:400;live:true;value:hub.volume(person.who.id);onMoved:hub.setVolume(person.who.id,Math.round(value));Accessible.name:"Громкость "+person.who.name}
                             LabelText {text:personal.enabled?Math.round(personal.value)+" %":"Мут";font.pixelSize:12;color:dim;Layout.preferredWidth:44}
+                        }
+                        RowLayout {
+                            visible:!!person.who.screen&&person.who.id!==me;Layout.fillWidth:true
+                            LabelText {text:"Экран";color:dim;font.pixelSize:12;Layout.preferredWidth:42}
+                            ScreenLevel {id:screenAudio;member:person.who.id}
+                            LabelText {text:Math.round(screenAudio.value)+" %";font.pixelSize:12;color:dim;Layout.preferredWidth:44}
                         }
                     }
                 }
 
+                GridLayout {
+                    columns:2;Layout.fillWidth:true;rowSpacing:2
+                    LabelText {visible:joined;text:"Сессия";color:dim;font.pixelSize:12;Layout.fillWidth:true}
+                    LabelText {visible:joined;text:clockText(voiceTimes[0]);color:positive;font.pixelSize:13;Layout.alignment:Qt.AlignRight}
+                    LabelText {text:"Всего в голосовом";color:dim;font.pixelSize:12;Layout.fillWidth:true}
+                    LabelText {text:clockText(voiceTimes[1]);font.pixelSize:13;Layout.alignment:Qt.AlignRight}
+                }
                 Rectangle {
                     Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?151:104;color:input;radius:13;border.color:line
                     ColumnLayout {
@@ -1182,7 +1232,7 @@ ApplicationWindow {
                                 Connections {target:tile;function onStreamChanged(){Qt.callLater(picture.bindVideo)}}
                             }
                             LabelText {visible:tile.screen&&!tile.chosen;anchors.centerIn:parent;font.family:bootstrap.name;font.pixelSize:28;color:shots["V"+tile.uid]?"white":ink;text:tile.uid===me?"\uf301":"\uf341"}
-                            Rectangle {anchors.fill:parent;radius:parent.radius;color:"transparent";border.width:3;border.color:speakers.includes(tile.uid)?positive:"transparent"}
+                            Rectangle {anchors.fill:parent;radius:parent.radius;color:"transparent";border.width:3;border.color:!(videoFull&&tile.screen)&&speakers.includes(tile.uid)?positive:"transparent"}
                             MouseArea {
                                 anchors.fill:parent;hoverEnabled:true;cursorShape:videoFull&&!hideTools.running?Qt.BlankCursor:Qt.PointingHandCursor
                                 onPositionChanged:hideTools.restart()
@@ -1201,7 +1251,7 @@ ApplicationWindow {
                                     implicitWidth:180;implicitHeight:38;radius:10;color:surface
                                     RowLayout {
                                         anchors.fill:parent;anchors.margins:6
-                                        Level {id:gain;Layout.fillWidth:true;from:0;to:400;value:hub.screenVolume(tile.uid);onMoved:hub.screenGain(tile.uid,Math.round(value));Accessible.name:"Громкость демонстрации"}
+                                        ScreenLevel {id:gain;member:tile.uid}
                                         LabelText {text:Math.round(gain.value)+"%";font.pixelSize:12}
                                     }
                                 }
@@ -2000,9 +2050,8 @@ ApplicationWindow {
                     visible:!videoFull
                     LabelText { text:"Микрофон";color:dim;Layout.preferredWidth:120 }
                     Picker { id:device;Layout.fillWidth:true;Layout.preferredWidth:260;model:hub.devices(false);currentIndex:hub.deviceIndex(false);onActivated:{
-                        hub.chooseDevice(false,currentIndex)
-                        if(soundDialog.testing)soundDialog.startTest()
-                        else if(micOn)updateMic(true)
+                        if(!hub.chooseDevice(false,currentIndex))currentIndex=hub.deviceIndex(false)
+                        refreshMic()
                     }}
                 }
                 RowLayout {
@@ -2069,7 +2118,7 @@ ApplicationWindow {
                 RowLayout {
                     visible:!videoFull
                     LabelText {text:"Вывод звука";color:dim;Layout.preferredWidth:120}
-                    Picker {Layout.fillWidth:true;Layout.preferredWidth:260;model:hub.devices(true);currentIndex:hub.deviceIndex(true)
+                    Picker {id:outputPicker;Layout.fillWidth:true;Layout.preferredWidth:260;model:hub.devices(true);currentIndex:hub.deviceIndex(true)
                         onActivated:{
                             if(!hub.chooseDevice(true,currentIndex)){currentIndex=hub.deviceIndex(true);soundDialog.problem="Не удалось переключить вывод звука."}
                             else soundDialog.problem=""
