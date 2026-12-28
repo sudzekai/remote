@@ -1249,7 +1249,7 @@ ApplicationWindow {
                                 Connections {target:tile;function onStreamChanged(){Qt.callLater(picture.bindVideo)}}
                             }
                             LabelText {visible:tile.screen&&!tile.chosen;anchors.centerIn:parent;font.family:bootstrap.name;font.pixelSize:28;color:shots["V"+tile.uid]?"white":ink;text:tile.uid===me?"\uf301":"\uf341"}
-                            Rectangle {anchors.fill:parent;radius:parent.radius;color:"transparent";border.width:3;border.color:!(videoFull&&tile.screen)&&speakers.includes(tile.uid)?positive:"transparent"}
+                            Rectangle {anchors.fill:parent;radius:parent.radius;color:"transparent";border.width:3;border.color:!tile.screen&&speakers.includes(tile.uid)?positive:"transparent"}
                             MouseArea {
                                 anchors.fill:parent;hoverEnabled:true;cursorShape:videoFull&&!hideTools.running?Qt.BlankCursor:Qt.PointingHandCursor
                                 onPositionChanged:hideTools.restart()

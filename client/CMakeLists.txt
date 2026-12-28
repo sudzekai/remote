@@ -21,7 +21,7 @@ target_compile_definitions(rn PRIVATE _USE_MATH_DEFINES RNNOISE_BUILD __SSE2__ r
 target_compile_options(rn PRIVATE /O2 /utf-8 /std:c11)
 target_include_directories(Remote PRIVATE "${DEPS}/include")
 target_link_directories(Remote PRIVATE "${DEPS}/lib")
-target_link_libraries(Remote PRIVATE Qt6::Quick Qt6::Network Qt6::Multimedia rn opus speexdsp openh264 libyuv ole32 mmdevapi d3d11 dwmapi windowsapp crypt32 comdlg32)
+target_link_libraries(Remote PRIVATE Qt6::Quick Qt6::Network Qt6::Multimedia rn opus speexdsp openh264 libyuv ole32 mmdevapi d3d11 dxgi dwmapi windowsapp crypt32 comdlg32)
 file(GLOB LIBS "${DEPS}/bin/*.dll")
 add_custom_command(TARGET Remote POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LIBS} "$<TARGET_FILE_DIR:Remote>")
 

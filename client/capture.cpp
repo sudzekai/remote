@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <roapi.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
+#include <QPainter>
 #include <dwmapi.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
@@ -15,6 +17,93 @@ using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
 using namespace winrt::Windows::Graphics::DirectX;
 using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
+
+// Desktop Duplication is used only for an explicitly selected monitor.
+// Never fall back from a window to the entire desktop.
+static bool desktopFrames(HMONITOR monitor,int fps,std::stop_token cancel,
+                          const std::function<void(QImage)> &frame){
+    com_ptr<IDXGIFactory1> factory;
+    if(FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1),factory.put_void())))return false;
+    for(UINT a=0;;++a){
+        com_ptr<IDXGIAdapter1> adapter;
+        if(FAILED(factory->EnumAdapters1(a,adapter.put())))return false;
+        for(UINT i=0;;++i){
+            com_ptr<IDXGIOutput> out;
+            if(FAILED(adapter->EnumOutputs(i,out.put())))break;
+            DXGI_OUTPUT_DESC info{};
+            if(FAILED(out->GetDesc(&info))||info.Monitor!=monitor)continue;
+            if(info.Rotation!=DXGI_MODE_ROTATION_IDENTITY)return false;
+            auto output=out.try_as<IDXGIOutput1>();
+            com_ptr<ID3D11Device> device;
+            com_ptr<ID3D11DeviceContext> context;
+            if(!output||FAILED(D3D11CreateDevice(adapter.get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,
+                    D3D11_SDK_VERSION,device.put(),nullptr,context.put())))return false;
+            com_ptr<IDXGIOutputDuplication> stream;
+            if(FAILED(output->DuplicateOutput(device.get(),stream.put())))return false;
+            com_ptr<ID3D11Texture2D> staging;
+            winrt::handle wake{CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS)};
+            QImage last,cursor;
+            HCURSOR shape=nullptr;
+            QPoint hotspot;
+            bool separateCursor=false;
+            QElapsedTimer clock;clock.start();
+            const auto period=1000000000LL/fps;
+            qint64 due=0;
+            while(!cancel.stop_requested()){
+                const auto wait=due-clock.nsecsElapsed();
+                if(wait>0){
+                    LARGE_INTEGER delay{};delay.QuadPart=-std::max<qint64>(1,wait/100);
+                    if(wake&&SetWaitableTimer(wake.get(),&delay,0,nullptr,nullptr,FALSE))
+                        WaitForSingleObject(wake.get(),100);
+                    else std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
+                    continue;
+                }
+                DXGI_OUTDUPL_FRAME_INFO state{};
+                com_ptr<IDXGIResource> resource;
+                auto result=stream->AcquireNextFrame(2,&state,resource.put());
+                if(result==DXGI_ERROR_WAIT_TIMEOUT){
+                    if(last.isNull()){if(clock.elapsed()>1500)return false;continue;}
+                }else{
+                    if(FAILED(result))return false;
+                    auto src=resource.try_as<ID3D11Texture2D>();
+                    if(!src)return false;
+                    D3D11_TEXTURE2D_DESC desc{};src->GetDesc(&desc);
+                    if(!staging){
+                        desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+                        desc.BindFlags=desc.MiscFlags=0;
+                        if(FAILED(device->CreateTexture2D(&desc,nullptr,staging.put())))return false;
+                    }
+                    if(state.LastMouseUpdateTime.QuadPart)separateCursor=state.PointerPosition.Visible;
+                    context->CopyResource(staging.get(),src.get());
+                    stream->ReleaseFrame();
+                    D3D11_MAPPED_SUBRESOURCE map{};
+                    if(FAILED(context->Map(staging.get(),0,D3D11_MAP_READ,0,&map)))return false;
+                    last=QImage(static_cast<const uchar*>(map.pData),desc.Width,desc.Height,map.RowPitch,QImage::Format_RGB32).copy();
+                    context->Unmap(staging.get(),0);
+                }
+                QImage image=last;
+                CURSORINFO ci{sizeof(ci)};
+                if(separateCursor&&GetCursorInfo(&ci)&&(ci.flags&CURSOR_SHOWING)){
+                    if(shape!=ci.hCursor){
+                        ICONINFO icon{};
+                        if(GetIconInfo(ci.hCursor,&icon)){
+                            shape=ci.hCursor;hotspot=QPoint(icon.xHotspot,icon.yHotspot);
+                            cursor=QImage::fromHICON(shape);
+                            if(icon.hbmColor)DeleteObject(icon.hbmColor);
+                            if(icon.hbmMask)DeleteObject(icon.hbmMask);
+                        }
+                    }
+                    QPainter paint(&image);
+                    paint.drawImage(QPoint(ci.ptScreenPos.x-info.DesktopCoordinates.left,
+                                           ci.ptScreenPos.y-info.DesktopCoordinates.top)-hotspot,cursor);
+                }
+                frame(std::move(image));
+                due=std::max<qint64>(due+period,clock.nsecsElapsed()+period/3);
+            }
+            return true;
+        }
+    }
+}
 
 QStringList Capture::sources(){
     items.clear();
@@ -44,6 +133,10 @@ bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::fun
         HRESULT init=RoInitialize(RO_INIT_MULTITHREADED);
         if(FAILED(init)){error("Не удалось запустить захват");return;}
         try{
+            if(target.screen&&desktopFrames(static_cast<HMONITOR>(target.id),fps,cancel,frame)){
+                RoUninitialize();
+                return;
+            }
             auto factory=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
             GraphicsCaptureItem item{nullptr};
             if(target.screen){
