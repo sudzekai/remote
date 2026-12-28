@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestRoom(t *testing.T) {
+	s := testSpace(t)
+	h := testCatalog(s)
+	s.db = state{Name: "Room", Users: map[string]account{}}
+	var handlers sync.WaitGroup
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		h.room(w, r)
+	}))
+	defer handlers.Wait()
+	defer server.Close()
+	type client struct {
+		net.Conn
+		r *bufio.Reader
+	}
+	connect := func(id, name string) client {
+		c, e := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		r := bufio.NewReader(c)
+		fmt.Fprint(c, "GET /room HTTP/1.1\r\nHost: localhost\r\nX-Remote-Version: "+release+"\r\nUpgrade: remote-v1\r\nConnection: Upgrade\r\n\r\n")
+		if _, e = http.ReadResponse(r, nil); e != nil {
+			t.Fatal(e)
+		}
+		c.Write(wire(M{"op": "register", "login": id, "name": name, "password": "test-only-password"}))
+		return client{c, r}
+	}
+	expect := func(c client, op string) M {
+		for i := 0; i < 20; i++ {
+			b, e := c.r.ReadBytes('\n')
+			if e != nil {
+				t.Fatalf("%s: %v", op, e)
+			}
+			if string(b) == op+"\n" {
+				return nil
+			}
+			var m M
+			json.Unmarshal(b, &m)
+			if m["op"] == op {
+				return m
+			}
+		}
+		t.Fatalf("missing %s", op)
+		return nil
+	}
+	a := connect(*admin, "Owner")
+	defer a.Close()
+	if expect(a, "welcome")["admin"] != true {
+		t.Fatal("role")
+	}
+	b := connect("guest", "Guest")
+	defer b.Close()
+	expect(b, "welcome")
+	members := expect(b, "people")
+	if len(members["list"].([]any)) != 2 || len(members["offline"].([]any)) != 0 {
+		t.Fatal("online membership")
+	}
+	dup := connect("guest2", "guest")
+	defer dup.Close()
+	expect(dup, "error")
+	fmt.Fprintln(b, `{"op":"rename","name":"Invalid"}`)
+	fmt.Fprintln(b, `{"op":"voice","value":true}`)
+	voiceState := expect(b, "people")
+	if len(voiceState["list"].([]any)) != 2 || len(voiceState["offline"].([]any)) != 0 || voiceState["list"].([]any)[0].(map[string]any)["voice"] != true {
+		t.Fatal("voice membership")
+	}
+	if voiceState["name"] != "Room" {
+		t.Fatal("role bypass")
+	}
+	fmt.Fprintln(a, `{"op":"voice","value":true}`)
+	fmt.Fprintln(a, `{"op":"share","value":true}`)
+	expect(b, "people")
+	expect(b, "people")
+	b.Write(wire(M{"op": "watch", "live": []string{"V" + *admin}}))
+	expect(b, "watching")
+	fmt.Fprint(a, "VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==\nSAAAA\nAAAAA\n")
+	for _, line := range []string{"VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==", "SAAAA", "AAAAA"} {
+		expect(b, *admin+"|"+line)
+	}
+	fmt.Fprintln(b, `{"op":"chat","text":"Hello"}`)
+	if expect(a, "chat")["text"] != "Hello" {
+		t.Fatal("chat")
+	}
+	fmt.Fprintln(a, `{"op":"ban","target":"guest"}`)
+	for {
+		if _, err := b.r.ReadByte(); err != nil {
+			if n, ok := err.(net.Error); ok && n.Timeout() {
+				t.Fatal("ban expired")
+			}
+			break
+		}
+	}
+	for i := 0; i < 8; i++ {
+		state := expect(a, "people")
+		if len(state["list"].([]any)) == 1 {
+			offline := state["offline"].([]any)
+			if len(offline) != 0 || len(state["offlineMembers"].([]any)) != 0 {
+				t.Fatal("banned member visible")
+			}
+			return
+		}
+	}
+	t.Fatal("missing disconnect update")
+}
+
+func TestVersionGate(t *testing.T) {
+	base := release[:strings.LastIndexByte(release, '.')]
+	if !compatible(base+".99") || !compatible(release) {
+		t.Fatal("patch mismatch")
+	}
+	for _, bad := range []string{"", "999999.0.0", strings.Split(release, ".")[0] + ".999999.0", base, base + ".01", release + "-dev"} {
+		r := httptest.NewRequest("GET", "/room", nil)
+		r.Header.Set("Upgrade", "remote-v1")
+		r.Header.Set("X-Remote-Version", bad)
+		w := httptest.NewRecorder()
+		(&catalog{}).room(w, r)
+		if w.Code != 409 || w.Header().Get("X-Remote-Version") != release {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}

@@ -1,0 +1,20 @@
+[Unit]
+Description=Remote voice, chat and screen relay
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=remote-room
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/remote-room
+ExecStart=/usr/local/bin/remote-room -admin remote_owner -name Remote
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

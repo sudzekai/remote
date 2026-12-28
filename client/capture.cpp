@@ -1,0 +1,125 @@
+#define NOMINMAX
+#include <windows.h>
+#include <roapi.h>
+#include <d3d11.h>
+#include <dwmapi.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.Capture.h>
+#include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
+#include "capture.h"
+#include <QElapsedTimer>
+
+using namespace winrt;
+using namespace winrt::Windows::Graphics::Capture;
+using namespace winrt::Windows::Graphics::DirectX;
+using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
+
+QStringList Capture::sources(){
+    items.clear();
+    EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR display,HDC,LPRECT r,LPARAM ctx)->BOOL{
+        auto &items=reinterpret_cast<Capture*>(ctx)->items;
+        items.push_back({display,true,QString("Экран %1   ·   %2 × %3").arg(items.size()+1).arg(r->right-r->left).arg(r->bottom-r->top),0});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(this));
+    EnumWindows([](HWND window,LPARAM ctx)->BOOL{
+        DWORD pid=0,cloaked=0;
+        GetWindowThreadProcessId(window,&pid);
+        if(!IsWindowVisible(window)||IsIconic(window)||(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOOLWINDOW))return TRUE;
+        DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof cloaked);
+        wchar_t title[512]{};
+        if(cloaked||!GetWindowTextW(window,title,512)||pid==GetCurrentProcessId())return TRUE;
+        reinterpret_cast<Capture*>(ctx)->items.push_back({window,false,"Окно   ·   "+QString::fromWCharArray(title),pid});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(this));
+    QStringList names;for(auto &item:items)names<<item.name;return names;
+}
+
+bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::function<void(QString)> error){
+    stop();
+    if(index<0||index>=int(items.size()))return false;
+    auto target=items[index];
+    worker=std::jthread([=](std::stop_token cancel){
+        HRESULT init=RoInitialize(RO_INIT_MULTITHREADED);
+        if(FAILED(init)){error("Не удалось запустить захват");return;}
+        try{
+            auto factory=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
+            GraphicsCaptureItem item{nullptr};
+            if(target.screen){
+                MONITORINFO info{sizeof(MONITORINFO)};
+                if(!GetMonitorInfoW(static_cast<HMONITOR>(target.id),&info))throw hresult_error(E_HANDLE);
+                check_hresult(factory->CreateForMonitor(static_cast<HMONITOR>(target.id),guid_of<GraphicsCaptureItem>(),put_abi(item)));
+            }else{
+                auto hwnd=static_cast<HWND>(target.id);DWORD pid=0;
+                GetWindowThreadProcessId(hwnd,&pid);
+                if(pid!=target.pid)throw hresult_error(E_HANDLE);
+                check_hresult(factory->CreateForWindow(hwnd,guid_of<GraphicsCaptureItem>(),put_abi(item)));
+            }
+            com_ptr<ID3D11Device> device;
+            com_ptr<ID3D11DeviceContext> context;
+            check_hresult(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,device.put(),nullptr,context.put()));
+            com_ptr<IInspectable> rt;
+            check_hresult(CreateDirect3D11DeviceFromDXGIDevice(device.as<IDXGIDevice>().get(),rt.put()));
+            auto d=rt.as<IDirect3DDevice>();
+            auto size=item.Size();
+            auto format=DirectXPixelFormat::B8G8R8A8UIntNormalized;
+            auto pool=Direct3D11CaptureFramePool::CreateFreeThreaded(d,format,3,size);
+            auto session=pool.CreateCaptureSession(item);
+            if(auto settings=session.try_as<IGraphicsCaptureSession5>()){
+                try{settings.MinUpdateInterval(std::chrono::milliseconds(0));}
+                catch(const hresult_error &){/* Use the system default on older drivers. */}
+            }
+            auto closed=std::make_shared<std::atomic_bool>(false);
+            auto token=item.Closed([closed](auto&&,auto&&){*closed=true;});
+            session.StartCapture();
+            com_ptr<ID3D11Texture2D> staging;
+            QElapsedTimer clock;clock.start();
+            const auto period=1000000000LL/fps;
+            winrt::handle timer{CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS)};
+            auto pause=[&](qint64 duration){
+                LARGE_INTEGER until{};until.QuadPart=-std::clamp<qint64>(duration/100,1000,100000);
+                if(timer&&SetWaitableTimer(timer.get(),&until,0,nullptr,nullptr,FALSE))WaitForSingleObject(timer.get(),15);
+                else Sleep(1);
+            };
+            qint64 due=0;
+            while(!cancel.stop_requested()&&!*closed){
+                auto now=clock.nsecsElapsed();
+                if(now+200000<due){pause(due-now);continue;}
+                auto current=pool.TryGetNextFrame();
+                if(!current){pause(750000);continue;}
+                while(auto latest=pool.TryGetNextFrame()){current.Close();current=std::move(latest);}
+                auto dims=current.ContentSize();
+                if(dims.Width<=0||dims.Height<=0){Sleep(12);continue;}
+                if(dims.Width!=size.Width||dims.Height!=size.Height){
+                    current.Close();size=dims;staging=nullptr;
+                    pool.Recreate(d,format,3,size);continue;
+                }
+                due=std::max<qint64>(due+period,now+period/2);
+                auto access=current.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+                com_ptr<ID3D11Texture2D> src;
+                check_hresult(access->GetInterface(__uuidof(ID3D11Texture2D),src.put_void()));
+                if(!staging){
+                    D3D11_TEXTURE2D_DESC desc{};src->GetDesc(&desc);
+                    desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+                    desc.BindFlags=desc.MiscFlags=0;
+                    check_hresult(device->CreateTexture2D(&desc,nullptr,staging.put()));
+                }
+                context->CopyResource(staging.get(),src.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check_hresult(context->Map(staging.get(),0,D3D11_MAP_READ,0,&mapped));
+                QImage img(static_cast<const uchar*>(mapped.pData),size.Width,size.Height,mapped.RowPitch,QImage::Format_RGB32);
+                auto owned=img.copy();
+                context->Unmap(staging.get(),0);
+                current.Close();
+                frame(std::move(owned));
+            }
+            session.Close();pool.Close();item.Closed(token);
+            if(*closed&&!cancel.stop_requested())error("Источник показа закрыт");
+        }catch(const hresult_error &e){
+            error("Не удалось захватить изображение. "+QString::fromWCharArray(e.message().c_str()));
+        }
+        RoUninitialize();
+    });
+    return true;
+}

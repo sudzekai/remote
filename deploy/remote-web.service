@@ -1,0 +1,18 @@
+[Unit]
+Description=Remote releases and downloads
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/srv/remote-web
+EnvironmentFile=/srv/remote-web/current/version.env
+ExecStart=/srv/remote-web/current/remote-web -dir /srv/remote-web/releases -version ${VERSION}
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

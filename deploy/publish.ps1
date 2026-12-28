@@ -1,0 +1,40 @@
+param(
+ [string]$Work=(Join-Path $PSScriptRoot '../../../work'),
+ [string]$Key,
+ [string]$Target,
+ [switch]$Deploy
+)
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path "$PSScriptRoot/..").Path
+$Work=(Resolve-Path $Work).Path
+if(!$Key){$Key=Join-Path $Work 'private/release.key'}
+$v=(Get-Content "$root/api/VERSION" -Raw).Trim()
+if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid version'}
+$release=Join-Path $Work "releases/$v"
+$archive='Remote-Windows-x64.zip'
+if(!$Deploy){
+ $stage=Join-Path $Work 'ship/Remote-Windows-x64'
+ if((Get-Item "$Work/voice/Remote.exe").VersionInfo.ProductVersion -ne $v){throw 'Version mismatch'}
+ Copy-Item "$Work/voice/Remote.exe","$Work/voice/RemoteUpdate.exe","$root/client/README.md","$root/CHANGELOG.md" $stage -Force
+ if((Test-Path "$stage/Data") -or (Get-ChildItem $stage -Recurse -File -Include *.ini,*.key,*.pem,state.json,*.db,admin-password,*.pdb,remote-api,remote-web)){throw 'Private data in staging'}
+ New-Item $release -ItemType Directory -Force | Out-Null
+ tar.exe -a -cf "$release/$archive" --exclude Remote-Windows-x64/Remote-Linux-arm64.tar.gz --exclude Remote-Windows-x64/Data -C "$Work/ship" Remote-Windows-x64
+ if($LASTEXITCODE){throw 'Packaging failed'}
+ go -C "$root/updates" run . sign $Key $v $release
+ if($LASTEXITCODE){throw 'Signing failed'}
+ $pack=Join-Path $Work ("pack-"+[guid]::NewGuid().ToString("N"))
+ $arm=Join-Path $pack "Remote-Linux-arm64"
+ New-Item $arm -ItemType Directory | Out-Null
+ Copy-Item "$Work/remote-api","$root/api/VERSION","$root/README.md","$root/CHANGELOG.md","$root/LICENSE","$PSScriptRoot/http.conf","$PSScriptRoot/tls.conf","$PSScriptRoot/remote.service","$PSScriptRoot/install.sh" $arm
+ Copy-Item (Join-Path (go env GOROOT) "LICENSE") "$arm/Go-LICENSE.txt"
+ tar.exe -czf "$release/Remote-Linux-arm64.tar.gz" -C $pack Remote-Linux-arm64
+ if($LASTEXITCODE){throw 'ARM64 packaging failed'}
+ return
+}
+
+$manifest=Get-Content "$release/latest.json" -Raw|ConvertFrom-Json
+if($manifest.version -ne $v -or (Get-FileHash "$release/$archive").Hash -ne $manifest.sha256){throw 'Version or digest mismatch'}
+if(!(Test-Path "$release/Remote-Linux-arm64.tar.gz")){throw 'Missing ARM64 API'}
+$ErrorActionPreference='Stop'
+if(!$Target){throw 'Use -Target user@host'}
+& "$PSScriptRoot/publish-web.ps1" -Work $Work -Target $Target
