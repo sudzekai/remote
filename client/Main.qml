@@ -1169,11 +1169,11 @@ ApplicationWindow {
                     LabelText {text:clockText(voiceTimes[1]);font.pixelSize:13;Layout.alignment:Qt.AlignRight}
                 }
                 Rectangle {
-                    Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?151:104;color:input;radius:13;border.color:line
+                    Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?151:62;color:input;radius:13;border.color:line
                     ColumnLayout {
                         anchors.fill:parent;anchors.margins:9;spacing:7
                         RowLayout {
-                            Layout.fillWidth:true;spacing:8
+                            visible:win.joined;Layout.fillWidth:true;spacing:8
                             Rectangle {
                                 id:pingBadge
                                 readonly property color signalColor:ping<0?dim:ping<150?positive:negative
@@ -1186,11 +1186,6 @@ ApplicationWindow {
                                 }
                             }
                             Item {Layout.fillWidth:true}
-                            ToolIcon {voiceControl:true;
-                                visible:joined;enabled:!krisp;glyph:"\uf57c";active:rn&&!krisp;hint:"Шумоподавление RNNoise"
-                                implicitWidth:30;implicitHeight:pingBadge.implicitHeight;size:16
-                                onClicked:{rn=!rn;hub.noise(rn)}
-                            }
                             ToolIcon {voiceControl:true;
                                 visible:joined;glyph:"\uf5bf";hint:"Выйти из голосового";danger:true
                                 implicitWidth:30;implicitHeight:pingBadge.implicitHeight;size:16
@@ -1215,7 +1210,11 @@ ApplicationWindow {
                                     else{cameraList.model=hub.cameras();cameraList.currentIndex=0;camDialog.open()}
                                 }
                             }
-                            SettingsButton {voiceControl:true;objectName:"settingsButton";Layout.fillWidth:joined}
+                            ToolIcon {
+                                voiceControl:true;objectName:"noiseButton";Layout.fillWidth:joined
+                                enabled:!krisp;glyph:"\uf57c";active:rn&&!krisp;hint:"Шумоподавление RNNoise"
+                                onClicked:{rn=!rn;hub.noise(rn);if(micOn)updateMic(true)}
+                            }
                         }
                         RowLayout {
                             visible:joined;Layout.fillWidth:true;spacing:6
@@ -1248,6 +1247,7 @@ ApplicationWindow {
                             LabelText {text:accountCard.nickname;font.bold:true;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight}
                             LabelText {text:creator?"Создатель":admin?"Администратор":"Участник";color:dim;font.pixelSize:12}
                         }
+                        SettingsButton {objectName:"settingsButton";implicitHeight:36;Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
                     }
                     onClicked:{soundDialog.tab="Аккаунт";soundDialog.open()}
                 }
@@ -1422,6 +1422,22 @@ ApplicationWindow {
                             TextEdit {
                                 id:chatText
                                 property bool reveal:false
+                                function refreshBadges(){
+                                    badges.model=text.indexOf("@")>=0?hub.mentionRects(textDocument):[]
+                                }
+                                onTextChanged:Qt.callLater(refreshBadges)
+                                onWidthChanged:Qt.callLater(refreshBadges)
+                                onContentHeightChanged:Qt.callLater(refreshBadges)
+                                Repeater {
+                                    id:badges
+                                    delegate:Rectangle {
+                                        required property var modelData
+                                        z:-1;radius:6
+                                        x:modelData.x-2;y:modelData.y
+                                        width:modelData.w+4;height:modelData.h
+                                        color:Qt.alpha(modelData.color,0.19)
+                                    }
+                                }
                                 visible:!!model.sourceText;Layout.fillWidth:true;Layout.minimumWidth:0
                                 wrapMode:TextEdit.Wrap;readOnly:true;selectByMouse:true;selectByKeyboard:true
                                 text:hub.formatChat(model.sourceText,win.chatMembers,win.me,reveal).html
@@ -1482,10 +1498,10 @@ ApplicationWindow {
                     Action {text:"Отмена";onClicked:{pendingMedia="";hub.cancelFile()}}
                 }
                 ListView {
-                    visible:count>0&&!voiceSpace;Layout.fillWidth:true;Layout.preferredHeight:Math.min(count,4)*38;clip:true
+                    visible:count>0&&!voiceSpace;Layout.fillWidth:true;spacing:6;Layout.preferredHeight:Math.min(count,4)*48-6;clip:true
                     model:composer.query==="!"?[]:people.concat(offlineNames).filter(p=>p.id&&p.id!==me&&(p.id.startsWith(composer.query.toLowerCase())||p.name.toLowerCase().startsWith(composer.query.toLowerCase())))
                     delegate:Action {
-                        width:ListView.view.width;implicitHeight:36
+                        width:ListView.view.width;implicitHeight:42;leftPadding:12;rightPadding:12;topPadding:7;bottomPadding:7
                         contentItem:RowLayout {
                             spacing:10
                             Photo {uid:modelData.id;nick:modelData.name;Layout.preferredWidth:24;Layout.preferredHeight:24}

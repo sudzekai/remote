@@ -1,6 +1,8 @@
 #pragma once
 #include <QTextDocument>
 #include <QTextBlock>
+#include <QTextTable>
+#include <QTextCursor>
 #include <QTextList>
 #include <QTextFragment>
 #include <QRegularExpression>
@@ -45,9 +47,8 @@ class RemoteMarkdown final : public QTextDocument {
             }
             if(person.isEmpty()){html+="@";continue;}
             if(mentioned&&!self.isEmpty()&&person["id"].toString()==self)*mentioned=true;
-            const QColor bg(person["color"].toString());
-            const QString fg=bg.lightnessF()>.56?"#15151b":"#ffffff";
-            html+="<span style=\"background-color:"+bg.name()+";color:"+fg+";font-weight:600\">@"+person["name"].toString().toHtmlEscaped()+"</span>";
+            const auto color=QColor(person["color"].toString()).name();
+            html+="<span style=\"color:"+color+";font-weight:600\">@"+person["name"].toString().toHtmlEscaped()+"</span>";
         }
         return html+text.mid(pos).toHtmlEscaped();
     }
@@ -76,21 +77,44 @@ public:
         normalized+=source.mid(last);
         QStringList lines=normalized.split('\n');
         bool fenced=false;
-        for(int i=0;i+1<lines.size();++i){
+        for(int i=0;i<lines.size();++i){
             if(lines[i].trimmed().startsWith("```")){fenced=!fenced;continue;}
-            if(!fenced&&!lines[i].isEmpty())lines[i]+="  ";
+            if(fenced)continue;
+            if(lines[i].startsWith(". "))lines[i][0]='-';
+            if(i+1<lines.size()&&!lines[i].isEmpty())lines[i]+="  ";
         }
         doc.setMarkdown(lines.join('\n'),MarkdownFeatures(MarkdownDialectGitHub)|MarkdownNoHTML);
         QString out;
         bool underline=false;
+        QTextTable *table=nullptr;
+        static constexpr int sizes[]={14,28,24,21,19,17,15};
         for(auto block=doc.begin();block.isValid();block=block.next()){
-            if(!out.isEmpty())out+="<br>";
             const auto format=block.blockFormat();
-            if(format.headingLevel())out+="<b>";
+            auto current=QTextCursor(block).currentTable();
+            if(current!=table){
+                if(table)out+="</table>";
+                table=current;
+                if(table)out+="<table width='100%' border='1' bordercolor='#858591' cellspacing='0' cellpadding='6'>";
+            }
+            if(table){
+                const auto cell=table->cellAt(block.position());
+                if(cell.column()==0)out+="<tr>";
+                const auto align=format.alignment();
+                const QString side=align.testFlag(Qt::AlignRight)?"right":align.testFlag(Qt::AlignHCenter)?"center":"left";
+                out+="<td align='"+side+"'>";
+            }else{
+                if(block.length()==1)continue;
+                if(!out.isEmpty()&&!out.endsWith("</table>"))out+="<br>";
+            }
+            const int heading=qBound(0,format.headingLevel(),6);
+            if(heading)out+="<span style='font-size:"+QString::number(sizes[heading])+"px;font-weight:700'>";
             if(format.intProperty(QTextFormat::BlockQuoteLevel)>0)out+="│ ";
             if(auto list=block.textList()){
-                const auto mark=list->itemText(block);
-                out+=mark.isEmpty()?"• ":mark.toHtmlEscaped()+" ";
+                const auto style=list->format().style();
+                const int depth=qBound(0,list->format().indent()-1,8);
+                out+=QString("&nbsp;&nbsp;&nbsp;").repeated(depth);
+                const bool bullet=style==QTextListFormat::ListDisc||style==QTextListFormat::ListCircle||style==QTextListFormat::ListSquare;
+                out+=(bullet?QStringList{"•","◦","▪"}[depth%3]:list->itemText(block).toHtmlEscaped())+"&nbsp;&nbsp;";
             }
             for(auto it=block.begin();!it.atEnd();++it){
                 const auto frag=it.fragment();
@@ -120,8 +144,13 @@ public:
                 if(style.fontStrikeOut())text="<s>"+text+"</s>";
                 out+=text;
             }
-            if(format.headingLevel())out+="</b>";
+            if(heading)out+="</span>";
+            if(table){
+                out+="</td>";
+                if(table->cellAt(block.position()).column()==table->columns()-1)out+="</tr>";
+            }
         }
+        if(table)out+="</table>";
         return out;
     }
 };
