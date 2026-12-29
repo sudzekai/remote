@@ -327,7 +327,12 @@ function avatar(p, active = false) {
 }
 function row(p, active, voice = false) {
   const r = el('div', 'person' + (active ? '' : ' off'))
-  const name = el('span', '', p.name + (p.creator ? ' ♛' : ''))
+  const name = el('span', '', p.name)
+  if (p.creator) {
+    const mark = el('i', 'creatorMark', '\uf153')
+    mark.title = 'Создатель'
+    name.append(mark)
+  }
   if (voice)
     name.append(el('small', '', p.deaf ? 'Звук выключен' : p.mute ? 'Микрофон выключен' : 'В голосовом'))
   r.append(avatar(p, active), name)

@@ -30,9 +30,9 @@ const icon = (f) =>
     : f.kind === 'image'
       ? '\uf42a'
       : f.kind === 'audio'
-        ? '\uf4a4'
+        ? '\uf49e'
         : /\.(zip|7z|rar|gz)$/i.test(f.filename)
-          ? '\uf3c0'
+          ? '\uf391'
           : '\uf38b'
 const url = (f) => './files/' + encodeURIComponent(f.file)
 const inline = (f) => url(f) + '?inline=1'
@@ -53,11 +53,10 @@ function preview(f, src) {
   return n
 }
 async function compress(file) {
-  const img = await createImageBitmap(file)
-  const canvas = node('canvas'),
-    s = Math.min(1, 2560 / Math.max(img.width, img.height))
-  canvas.width = Math.max(1, Math.round(img.width * s))
-  canvas.height = Math.max(1, Math.round(img.height * s))
+  const img = await createImageBitmap(file, { imageOrientation: 'from-image' })
+  const canvas = node('canvas')
+  canvas.width = img.width
+  canvas.height = img.height
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
   img.close()
   const data = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
@@ -188,12 +187,16 @@ export function attachments(info, send, clear) {
       f.badge = node('i', 'roundIcon', icon(f))
       f.retry = btn('Повторить', () => start(f), '\uf130')
       if (f.kind === 'image') {
-        const toggle = btn('Сжать ✓', () => {
+        const toggle = btn('Сжать', () => {
           f.original = !f.original
-          toggle.textContent = f.original ? 'Оригинал' : 'Сжать ✓'
+          toggle.textContent = f.original ? 'Оригинал' : 'Сжать'
+          if (!f.original) toggle.append(node('i', '', '\uf633'))
+          toggle.setAttribute('aria-pressed', String(!f.original))
           start(f)
         })
         toggle.className = 'mode'
+        toggle.append(node('i', '', '\uf633'))
+        toggle.setAttribute('aria-pressed', 'true')
         card.append(toggle)
       }
       const remove = btn('Убрать', () => drop(f), '\uf659')
@@ -300,8 +303,8 @@ export function attachments(info, send, clear) {
       }
       n.onpointerup = n.onpointercancel = () => (drag = null)
       tools.append(
-        btn('−', () => scale(-0.5)),
-        btn('+', () => scale(0.5)),
+        btn('Уменьшить', () => scale(-0.5), '\uf62d'),
+        btn('Увеличить', () => scale(0.5), '\uf62c'),
       )
     }
     if (!view.open) view.showModal()
@@ -447,6 +450,7 @@ export function attachments(info, send, clear) {
     if (media.length) {
       const grid = node('div', 'album')
       body.append(grid)
+      let remaining = grid
       media.forEach((f, i) => {
         const b = btn('Открыть ' + f.filename, () => show(media, i)),
           img = preview(f, inline(f))
@@ -460,7 +464,22 @@ export function attachments(info, send, clear) {
               })
               .catch(() => {})
         }
-        grid.append(b)
+        if (i < media.length - 1) {
+          remaining.classList.add('split', ['east', 'south', 'west', 'north'][i])
+          const rest = node('div', 'rest')
+          remaining.append(b, rest)
+          remaining = rest
+        } else remaining.append(b)
+        const fit = () => {
+          const ratio = img.naturalWidth / img.naturalHeight || img.videoWidth / img.videoHeight
+          if (!ratio) return
+          if (!i) grid.style.aspectRatio = String(ratio * (media.length === 1 ? 1 : 1.618034))
+          const relative = (ratio * b.clientHeight) / b.clientWidth
+          img.style.objectFit =
+            media.length > 1 && Math.min(relative, 1 / relative) >= 0.85 ? 'cover' : 'contain'
+        }
+        img.onload = img.onloadedmetadata = fit
+        new ResizeObserver(fit).observe(b)
       })
     }
     for (const f of files.filter((f) => !visual(f))) {
@@ -543,12 +562,13 @@ export function attachments(info, send, clear) {
         badge.classList.toggle('pending', !!j.active)
         meter(badge, j.done || 0, f.size)
         detail.textContent = j.active
-          ? bytes(j.done) + ' / ' + bytes(f.size) + ' · ' + Math.floor((100 * j.done) / f.size) + '% ×'
+          ? bytes(j.done) + ' / ' + bytes(f.size) + ' · ' + Math.floor((100 * j.done) / f.size) + '%'
           : j.error === 'Вложение удалено'
             ? j.error
             : j.error
               ? 'Повторить'
-              : '· ' + bytes(f.size) + (j.handle ? ' ✓' : '')
+              : '· ' + bytes(f.size)
+        badge.textContent = j.active ? '\uf659' : j.handle ? '\uf26a' : j.error ? '\uf130' : icon(f)
       }
       j.draw()
     }

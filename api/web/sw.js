@@ -1,4 +1,4 @@
-const cache = 'remote-shell-2.9.0'
+const cache = 'remote-shell-2.9.1'
 const files = [
   './',
   'web.css',

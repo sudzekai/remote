@@ -283,7 +283,7 @@ ApplicationWindow {
             x:box.leftPadding;y:(box.height-height)/2;implicitWidth:21;implicitHeight:21;radius:7
             color:box.checked?brandColor:input;border.width:2
             border.color:box.visualFocus||box.hovered?accent:box.checked?brandColor:line
-            LabelText {anchors.centerIn:parent;visible:box.checked;text:"✓";font.bold:true;color:"white"}
+            LabelText {anchors.centerIn:parent;visible:box.checked;text:"\uf633";font.family:bootstrap.name;color:"white"}
         }
         contentItem:LabelText {
             text:box.text;leftPadding:box.indicator.width+box.spacing
@@ -461,20 +461,9 @@ ApplicationWindow {
     property bool registerMode: false
     property bool admin: false
     property bool creator:false
-    component Crown: Canvas {
-        id:crown
-        implicitWidth:18;implicitHeight:18
-        onPaint:{
-            const c=getContext("2d")
-            c.reset()
-            c.fillStyle=dark?"#ffd269":"#dc9209"
-            c.strokeStyle=c.fillStyle;c.lineWidth=2;c.lineJoin="round";c.lineCap="round"
-            c.beginPath();c.moveTo(3.5,12);c.lineTo(2,5);c.lineTo(6,8);c.lineTo(9,3)
-            c.lineTo(12,8);c.lineTo(16,5);c.lineTo(14.5,12);c.closePath();c.fill();c.stroke()
-            c.beginPath();c.moveTo(4.5,15);c.lineTo(13.5,15);c.stroke()
-        }
-        Connections {target:win;function onDarkChanged(){crown.requestPaint()}}
-        Accessible.name:"Создатель"
+    component CreatorMark: LabelText {
+        font.family:bootstrap.name;font.pixelSize:17;text:"\uf153"
+        color:dark?"#ffd269":"#dc9209";Accessible.name:"Создатель"
     }
     property bool closed: false
     property string registration:"open"
@@ -621,7 +610,7 @@ ApplicationWindow {
     property var attachmentFrames:({})
     property bool sending:false
     readonly property bool canPost:!sending&&!textLocked&&drafts.every(f=>f.state==="ready")
-    function bytes(n){return (n>=1048576?(n/1048576).toFixed(1)+" РњР‘":Math.ceil(n/1024)+" РљР‘").replace(".",",")}
+    function bytes(n){return (n>=1048576?(n/1048576).toFixed(1)+" МБ":Math.ceil(n/1024)+" КБ").replace(".",",")}
     function media(f){return !f.removed&&(f.kind==="image"||f.kind==="video")}
     function filesOf(m){
         const files=m.attachments||(m.file?[{file:m.file,filename:m.filename,size:m.size}]:[])
@@ -639,10 +628,11 @@ ApplicationWindow {
             y=Math.max(6,Math.min(pos.y,win.height-implicitHeight-6));open()
         }
         background:Rectangle {color:surface;border.color:line;radius:13}
-        contentItem:Action {text:"РЎРѕС…СЂР°РЅРёС‚СЊ РєР°РєвЂ¦";onClicked:{mediaMenu.close();hub.fetchFile(mediaMenu.file,"save")}}
+        contentItem:Action {text:"Сохранить как…";onClicked:{mediaMenu.close();hub.fetchFile(mediaMenu.file,"save")}}
     }
     component Cover:Image {
-        id:pic;asynchronous:true;fillMode:Image.PreserveAspectCrop;sourceSize.width:720
+        id:pic;asynchronous:true;autoTransform:true;clip:true
+        fillMode:Image.PreserveAspectCrop;sourceSize.width:720
         layer.enabled:true
         layer.effect: MultiEffect {maskEnabled:true;maskSource:roundMask}
         Rectangle {id:roundMask;anchors.fill:parent;radius:12;layer.enabled:true;visible:false;color:ink}
@@ -655,7 +645,7 @@ ApplicationWindow {
         readonly property real progress:job.done&&job.size?Math.min(1,job.done/job.size):0
         width:40;height:40;radius:kind==="file"||kind==="audio"?12:20;color:Qt.alpha(surface,.82)
         LabelText {anchors.centerIn:parent;font.family:bootstrap.name;font.pixelSize:19;color:ring.job.state==="error"?negative:ink
-            text:ring.job.state==="error"?"\uf130":ring.kind==="video"?"\uf4f4":ring.kind==="audio"?"\uf4a4":ring.kind==="image"?"\uf42a":/\.(zip|7z|rar|gz)$/i.test(ring.filename)?"\uf3c0":"\uf38b"}
+            text:ring.job.state==="error"?"\uf130":ring.kind==="video"?"\uf4f4":ring.kind==="audio"?"\uf49e":ring.kind==="image"?"\uf42a":/\.(zip|7z|rar|gz)$/i.test(ring.filename)?"\uf391":"\uf38b"}
         Canvas {id:arc;anchors.fill:parent;visible:ring.busy
             property color stroke:accent
             onStrokeChanged:requestPaint()
@@ -674,8 +664,15 @@ ApplicationWindow {
         readonly property bool visual:media(file)&&!missing
         readonly property bool active:job.state==="queued"||job.state==="active"
         radius:12;color:tint
-        LabelText {visible:tile.missing;anchors.centerIn:parent;text:"Р’Р»РѕР¶РµРЅРёРµ СѓРґР°Р»РµРЅРѕ";color:dim}
-        Cover {anchors.fill:parent;visible:tile.visual;source:!visible?"":tile.file.kind==="video"?attachmentFrames[tile.file.file]||"":tile.job.url||""}
+        LabelText {visible:tile.missing;anchors.centerIn:parent;text:"Вложение удалено";color:dim}
+        readonly property real ratio:poster.implicitHeight>0&&poster.implicitWidth>0?poster.implicitWidth/poster.implicitHeight:16/9
+        Cover {id:poster;anchors.fill:parent;visible:tile.visual
+            sourceSize.width:Math.max(256,Math.ceil(width*Screen.devicePixelRatio/128)*128)
+            fillMode:{
+                const relative=tile.ratio*height/Math.max(1,width)
+                return tile.gallery.length>1&&Math.min(relative,1/relative)>=.85?Image.PreserveAspectCrop:Image.PreserveAspectFit
+            }
+            source:!visible?"":tile.file.kind==="video"?attachmentFrames[tile.file.file]||"":tile.job.url||""}
         Ring {visible:!tile.missing&&(!tile.visual||!tile.ready||tile.file.kind==="video")
             x:tile.visual?(parent.width-width)/2:8;anchors.verticalCenter:parent.verticalCenter;kind:tile.file.kind;filename:tile.file.filename||"";job:tile.job}
         MouseArea {anchors.fill:parent;enabled:!tile.missing;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
@@ -691,20 +688,21 @@ ApplicationWindow {
             ColumnLayout {Layout.fillWidth:true;spacing:2;Layout.alignment:Qt.AlignBottom;Layout.bottomMargin:tile.visual?5:9
                 RowLayout {visible:!tile.visual;Layout.fillWidth:true
                     LabelText {Layout.maximumWidth:Math.max(28,tile.width-208);text:tile.file.filename||"";elide:Text.ElideMiddle}
-                    LabelText {color:dim;visible:!tile.active;text:"В· "+bytes(tile.file.size||0)}
+                    LabelText {color:dim;visible:!tile.active;text:"· "+bytes(tile.file.size||0)}
                     Item {Layout.fillWidth:true}
                 }
                 LabelText {visible:!tile.ready;Layout.fillWidth:true;color:tile.job.error?negative:dim;font.pixelSize:12
-                    text:tile.active?bytes(tile.job.done)+" / "+bytes(tile.file.size)+" В· "+Math.floor(tile.job.done*100/tile.file.size)+"%  Г—":tile.job.error?"РџРѕРІС‚РѕСЂРёС‚СЊ В· "+tile.job.error:"РЎРєР°С‡Р°С‚СЊ"}
+                    text:tile.active?bytes(tile.job.done)+" / "+bytes(tile.file.size)+" · "+Math.floor(tile.job.done*100/tile.file.size)+"%":tile.job.error?"Повторить · "+tile.job.error:"Скачать"}
                 Loader {active:tile.file.kind==="audio"&&tile.ready;Layout.fillWidth:true
                     sourceComponent:RowLayout {
                         MediaPlayer {id:song;source:tile.job.url||"";audioOutput:AudioOutput {volume:master.value/100}}
-                        ToolIcon {glyph:song.playing?"\uf4c3":"\uf4f4";hint:song.playing?"РџР°СѓР·Р°":"РЎР»СѓС€Р°С‚СЊ";onClicked:song.playing?song.pause():song.play()}
+                        ToolIcon {glyph:song.playing?"\uf4c3":"\uf4f4";hint:song.playing?"Пауза":"Слушать";onClicked:song.playing?song.pause():song.play()}
                         Level {Layout.fillWidth:true;to:Math.max(1,song.duration);value:song.position;onMoved:song.position=value}
                     }
                 }
             }
-            ToolIcon {visible:tile.ready&&!tile.visual;glyph:"\uf3d8";hint:"РћС‚РєСЂС‹С‚СЊ РїР°РїРєСѓ";onClicked:hub.openDownloads()}
+            ToolIcon {visible:tile.active&&(!tile.visual||tile.width>185);glyph:"\uf659";hint:"Отменить скачивание";onClicked:hub.fetchFile(tile.file,"cancel")}
+            ToolIcon {visible:tile.ready&&!tile.visual;glyph:"\uf3d8";hint:"Открыть папку";onClicked:hub.openDownloads()}
         }
     }
 
@@ -732,11 +730,15 @@ ApplicationWindow {
     }
     component Action: Button {
         id: a
+        property string symbol:""
         property bool main: false
         property bool danger: false
         implicitHeight: 39; leftPadding: 14; rightPadding: 14
         opacity: enabled ? 1 : .5
         contentItem: LabelText {
+            leftPadding:a.symbol?22:0
+            LabelText {anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter
+                font.family:bootstrap.name;text:a.symbol;color:parent.color;font.pixelSize:16}
             text: a.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
             font.weight: Font.DemiBold
             color: a.main ? "white" : a.danger ? negative : ink
@@ -820,7 +822,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Action {text:"+  Добавить сервер";Layout.fillWidth:true;main:true;onClicked:goServer(-1)}
+            Action {symbol:"\uf64d";text:"Добавить сервер";Layout.fillWidth:true;main:true;onClicked:goServer(-1)}
             Action {text:"Remote Admin";Layout.fillWidth:true;onClicked:{serverDrawer.close();adminPanel.openPanel()}}
             Action {text:"Экран входа";Layout.fillWidth:true;onClicked:{serverDrawer.close();switchServer()}}
         }
@@ -1165,7 +1167,7 @@ ApplicationWindow {
                         MouseArea { anchors.fill:parent;enabled:!busy;onClicked:choose(index);cursorShape:Qt.PointingHandCursor }
                     }
                 }
-                Action { text:"+   Добавить сервер";enabled:!busy;onClicked:choose(-1) }
+                Action { symbol:"\uf64d";text:"Добавить сервер";enabled:!busy;onClicked:choose(-1) }
                 Action {text:"Remote Admin";enabled:!busy;onClicked:adminPanel.openPanel()}
                 LabelText { text:"Учётные записи хранятся на каждом\nсервере отдельно.";color:dim;lineHeight:1.35 }
             }
@@ -1228,7 +1230,9 @@ ApplicationWindow {
                 }
                 Button {
                     Layout.fillWidth:true;implicitHeight:26;enabled:joined||!voiceLocked
-                    contentItem:LabelText {text:"ГОЛОСОВОЙ ЧАТ   |   "+voicePeople.length+"    ›";color:voiceSpace?accent:dim;font.pixelSize:12;font.bold:true}
+                    contentItem:LabelText {text:"ГОЛОСОВОЙ ЧАТ   |   "+voicePeople.length;color:voiceSpace?accent:dim;font.pixelSize:12;font.bold:true
+                        LabelText {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.family:bootstrap.name;text:"\uf285";color:parent.color}
+                    }
                     background:Rectangle {radius:9;color:parent.hovered?tint:"transparent"}
                     onClicked:openVoice()
                 }
@@ -1253,7 +1257,7 @@ ApplicationWindow {
                                 RowLayout {
                                     spacing:4;Layout.fillWidth:true
                                     LabelText {text:person.who.name;font.weight:Font.DemiBold;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;MemberClick {who:person.who}}
-                                    Crown {visible:!!person.who.creator}
+                                    CreatorMark {visible:!!person.who.creator}
                                     VoiceState {who:person.who}
                                 }
                             }
@@ -1505,7 +1509,7 @@ ApplicationWindow {
                                     text:author;color:win.jumped===model.mid?accent:nickColor(model.uid);font.weight:Font.DemiBold
                                     Layout.maximumWidth:Math.max(60,messageRow.width-205)
                                 }
-                                LabelText {visible:!!win.jumped&&win.jumped===model.mid;text:"↳";color:accent}
+                                LabelText {visible:!!win.jumped&&win.jumped===model.mid;text:"\uf132";font.family:bootstrap.name;color:accent}
                                 LabelText {text:whenText;font.pixelSize:12;color:dim}
                                 Item {Layout.fillWidth:true}
                                 ToolIcon {
@@ -1564,16 +1568,43 @@ ApplicationWindow {
                                 ToolTip.delay:400
                             }
                             LabelText {visible:model.removed;text:"Вложение удалено";color:dim;font.italic:true}
-                            GridLayout {
-                                visible:messageRow.album.length>0;columns:Math.min(messageRow.album.length,messages.width>670?3:2)
-                                columnSpacing:5;rowSpacing:5;Layout.fillWidth:true
-                                Repeater {model:messageRow.album
+                            Item {
+                                id:mosaic
+                                visible:messageRow.album.length>0
+                                Layout.fillWidth:true;Layout.minimumWidth:0
+                                Layout.maximumWidth:Math.min(1160,Math.max(1,messages.width-48))
+                                readonly property bool single:messageRow.album.length===1
+                                readonly property real ratio:tiles.count?(tiles.itemAt(0)?.ratio||16/9):16/9
+                                implicitHeight:Math.max(Math.min(width,single?96:200),
+                                    Math.min(messages.height*.88,width*(single?1:.618034)/ratio))
+                                function cell(index,count){
+                                    let x=0,y=0,w=width,h=height
+                                    for(let k=0;k<count-1;k++){
+                                        const a=Math.round((w-5)*.618034),b=Math.round((h-5)*.618034)
+                                        switch(k%4){
+                                        case 0:
+                                            if(index===k)return Qt.rect(x,y,a,h)
+                                            x+=a+5;w-=a+5;break
+                                        case 1:
+                                            if(index===k)return Qt.rect(x,y,w,b)
+                                            y+=b+5;h-=b+5;break
+                                        case 2:
+                                            if(index===k)return Qt.rect(x+w-a,y,a,h)
+                                            w-=a+5;break
+                                        case 3:
+                                            if(index===k)return Qt.rect(x,y+h-b,w,b)
+                                            h-=b+5;break
+                                        }
+                                    }
+                                    return Qt.rect(x,y,w,h)
+                                }
+                                Repeater {id:tiles;model:messageRow.album
                                     FileTile {
                                         required property var modelData
                                         required property int index
                                         file:modelData;gallery:messageRow.album;place:index
-                                        Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
-                                        Layout.preferredHeight:messageRow.album.length===1?238:150
+                                        readonly property rect area:mosaic.cell(index,gallery.length)
+                                        x:area.x;y:area.y;width:Math.max(1,area.width);height:Math.max(1,area.height);clip:true
                                     }
                                 }
                             }
@@ -1601,7 +1632,7 @@ ApplicationWindow {
                             LabelText {anchors.bottom:parent.bottom;anchors.bottomMargin:7;x:5;width:parent.width-10;horizontalAlignment:Text.AlignHCenter
                                 visible:!card.movie&&!card.picture;text:card.job.name||"";font.pixelSize:11;elide:Text.ElideMiddle}
                             Action {visible:card.picture;anchors.bottom:parent.bottom;width:parent.width;height:24;padding:1;enabled:card.job.state!=="preparing"
-                                text:card.job.original?"Оригинал":"Сжать  ✓";onClicked:hub.draftAction(card.job.id,"toggle")}
+                                symbol:card.job.original?"":"\uf633";text:card.job.original?"Оригинал":"Сжать";onClicked:hub.draftAction(card.job.id,"toggle")}
                             ToolIcon {anchors.centerIn:parent;visible:card.job.state==="error";hint:card.job.error||"Повторить";glyph:"\uf130";onClicked:hub.draftAction(card.job.id,"retry")}
                             ToolIcon {anchors.right:parent.right;glyph:"\uf659";hint:"Убрать";implicitWidth:26;implicitHeight:26;onClicked:hub.draftAction(card.job.id,"remove")}
                         }
@@ -1737,7 +1768,7 @@ ApplicationWindow {
                                 RowLayout {
                                     Layout.fillWidth:true;spacing:4
                                     LabelText {text:modelData.name||"";Layout.maximumWidth:Math.max(55,roster.width-86-(modelData.creator?22:0)-(modelData.id===me?24:0));font.weight:Font.DemiBold;color:modelData.away?dim:ink}
-                                    Crown {visible:!!modelData.creator}
+                                    CreatorMark {visible:!!modelData.creator}
                                     LabelText {visible:modelData.id===me;text:"вы";color:dim;font.pixelSize:12}
                                     Item {Layout.fillWidth:true}
                                 }
@@ -1883,7 +1914,7 @@ ApplicationWindow {
                 contentWidth:width*viewer.zoom;contentHeight:height*viewer.zoom
                 boundsBehavior:Flickable.StopAtBounds
                 Image {id:photo;visible:!viewer.movie;width:pan.contentWidth;height:pan.contentHeight
-                    source:visible?viewer.src:"";asynchronous:true;fillMode:Image.PreserveAspectFit;sourceSize:Qt.size(4096,4096)}
+                    source:visible?viewer.src:"";asynchronous:true;fillMode:Image.PreserveAspectFit;autoTransform:true}
                 VideoOutput {id:movieView;visible:viewer.movie;width:pan.width;height:pan.height}
                 MouseArea {width:pan.contentWidth;height:pan.contentHeight
                     onWheel:e=>{if(!viewer.movie)viewer.zoom=Math.max(1,Math.min(6,viewer.zoom+Math.sign(e.angleDelta.y)*.25))}
@@ -1896,24 +1927,24 @@ ApplicationWindow {
                     }
                 }
             }
-            LabelText {anchors.centerIn:parent;visible:!viewer.src;text:transfers[viewer.file.file]?.state==="removed"?"Р’Р»РѕР¶РµРЅРёРµ СѓРґР°Р»РµРЅРѕ":"Р—Р°РіСЂСѓР·РєР°вЂ¦";color:accent}
+            LabelText {anchors.centerIn:parent;visible:!viewer.src;text:transfers[viewer.file.file]?.state==="removed"?"Вложение удалено":"Загрузка…";color:accent}
             MediaPlayer {id:player;source:viewer.movie?(transfers[viewer.file.file]?.url||""):"";autoPlay:true;videoOutput:movieView
                 audioOutput:AudioOutput {id:soundtrack;volume:volumeSlider.value}
-                onErrorOccurred:if(viewer.visible&&viewer.movie){viewer.close();notice="РћС€РёР±РєР° РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёСЏ"}}
-            Action {anchors.right:parent.right;anchors.margins:10;anchors.top:parent.top;text:"Р—Р°РєСЂС‹С‚СЊ  Г—";onClicked:viewer.close()}
-            Action {visible:viewer.list.length>1;anchors.verticalCenter:parent.verticalCenter;text:"вЂ№";onClicked:viewer.step(-1)}
-            Action {visible:viewer.list.length>1;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"вЂє";onClicked:viewer.step(1)}
+                onErrorOccurred:if(viewer.visible&&viewer.movie){viewer.close();notice="Ошибка воспроизведения"}}
+            ToolIcon {anchors.right:parent.right;anchors.margins:10;anchors.top:parent.top;glyph:"\uf659";hint:"Закрыть";onClicked:viewer.close()}
+            ToolIcon {visible:viewer.list.length>1;anchors.verticalCenter:parent.verticalCenter;glyph:"\uf284";hint:"Предыдущее вложение";onClicked:viewer.step(-1)}
+            ToolIcon {visible:viewer.list.length>1;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;glyph:"\uf285";hint:"Следующее вложение";onClicked:viewer.step(1)}
             RowLayout {
                 anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottomMargin:9;width:viewer.movie?parent.width-64:implicitWidth
-                Action {visible:viewer.movie;text:player.playing?"РџР°СѓР·Р°":"РЎС‚Р°СЂС‚";onClicked:player.playing?player.pause():player.play()}
+                ToolIcon {visible:viewer.movie;glyph:player.playing?"\uf4c3":"\uf4f4";hint:player.playing?"Пауза":"Воспроизвести";onClicked:player.playing?player.pause():player.play()}
                 Level {visible:viewer.movie;Layout.fillWidth:true;to:Math.max(1,player.duration);value:player.position;onMoved:player.position=value}
-                Action {visible:viewer.movie;text:soundtrack.muted?"Р’РєР». Р·РІСѓРє":"Р‘РµР· Р·РІСѓРєР°";onClicked:soundtrack.muted=!soundtrack.muted}
+                ToolIcon {visible:viewer.movie;glyph:soundtrack.muted?"\uf60c":"\uf610";hint:soundtrack.muted?"Включить звук":"Отключить звук";onClicked:soundtrack.muted=!soundtrack.muted}
                 Level {id:volumeSlider;visible:viewer.movie;Layout.preferredWidth:110;from:0;to:1;value:master.value/100}
-                Action {visible:viewer.movie;text:player.playbackRate+"Г—";onClicked:player.playbackRate=player.playbackRate>=2?.5:player.playbackRate+.25}
-                Action {visible:viewer.movie;text:viewer.full?"РЎРІРµСЂРЅСѓС‚СЊ":"РќР° РІРµСЃСЊ СЌРєСЂР°РЅ";onClicked:viewer.expand()}
-                Action {visible:!viewer.movie;text:"в€’";onClicked:viewer.zoom=Math.max(1,viewer.zoom-.5)}
+                Action {visible:viewer.movie;text:player.playbackRate+"×";onClicked:player.playbackRate=player.playbackRate>=2?.5:player.playbackRate+.25}
+                ToolIcon {visible:viewer.movie;glyph:viewer.full?"\uf3de":"\uf3df";hint:viewer.full?"Свернуть":"На весь экран";onClicked:viewer.expand()}
+                ToolIcon {visible:!viewer.movie;glyph:"\uf62d";hint:"Уменьшить";enabled:viewer.zoom>1;onClicked:viewer.zoom=Math.max(1,viewer.zoom-.5)}
                 Action {visible:!viewer.movie;text:viewer.pos+1+" / "+viewer.list.length+"    "+Math.round(viewer.zoom*100)+"%";onClicked:viewer.zoom=1}
-                Action {visible:!viewer.movie;text:"+";onClicked:viewer.zoom=Math.min(6,viewer.zoom+.5)}
+                ToolIcon {visible:!viewer.movie;glyph:"\uf62c";hint:"Увеличить";enabled:viewer.zoom<6;onClicked:viewer.zoom=Math.min(6,viewer.zoom+.5)}
             }
         }
     }
@@ -2040,7 +2071,7 @@ ApplicationWindow {
                     ColumnLayout {
                         visible:adminPanel.linked;Layout.fillWidth:true;Layout.fillHeight:true;spacing:4;enabled:!adminPanel.waiting
                     LabelText {text:"Серверы  ·  "+adminPanel.rooms.length;font.pixelSize:17;font.bold:true}
-                    Action {text:"+   Создать сервер";implicitHeight:31;Layout.fillWidth:true;main:!adminPanel.room;onClicked:{
+                    Action {symbol:"\uf64d";text:"Создать сервер";implicitHeight:31;Layout.fillWidth:true;main:!adminPanel.room;onClicked:{
                         adminPanel.selectedId="";roomName.clear();registrationPicker.currentIndex=2;createSecret.clear();adminPanel.message=""
                     }}
                     ListView {
@@ -2474,7 +2505,7 @@ ApplicationWindow {
                                 readonly property bool chosen:profiles[me]?.colorIndex===index+1
                                 border.width:chosen?3:paletteMouse.containsMouse?2:0
                                 border.color:ink
-                                LabelText {anchors.centerIn:parent;visible:parent.chosen;text:"✓";font.bold:true;color:dark?"#231d30":"#ffffff"}
+                                LabelText {anchors.centerIn:parent;visible:parent.chosen;text:"\uf633";font.family:bootstrap.name;color:dark?"#231d30":"#ffffff"}
                                 MouseArea {id:paletteMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:hub.send({op:"color",color:parent.index+1})}
                             }
                         }

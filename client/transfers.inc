@@ -168,7 +168,6 @@
             QImageReader reader(path);reader.setAutoTransform(true);
             auto size=reader.size();
             if(size.isValid()&&size.width()*qint64(size.height())<=60000000&&success){
-                if(size.width()>2560||size.height()>2560)reader.setScaledSize(size.scaled(2560,2560,Qt::KeepAspectRatio));
                 success=reader.read().save(target,"JPEG",85);
             }else success=false;
             QMetaObject::invokeMethod(this,[this,j,key,success]{

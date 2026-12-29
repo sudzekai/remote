@@ -13,6 +13,11 @@ if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid version'}
 $release=Join-Path $Work "releases/$v"
 $archive='Remote-Windows-x64.zip'
 if(!$Deploy){
+ $utf8=[Text.UTF8Encoding]::new($false,$true)
+ foreach($file in 'client/Main.qml','client/transfers.inc','client/main.cpp','api/web/attachments.js','api/web/app.js','api/web/index.html'){
+  $ui=[IO.File]::ReadAllText("$root/$file",$utf8)
+  if($ui -cmatch '\uFFFD|(?:[РС][\u0400-\u045f\u2010-\u203a°·…]){3}|В·|Г—|вЂ|\u0432\u20AC\u2019'){throw "Invalid UI text in $file"}
+ }
  $stage=Join-Path $Work 'ship/Remote-Windows-x64'
  $modules=go -C "$root/api" list -deps -f '{{with .Module}}{{.Path}}|{{.Dir}}{{end}}' ./cmd/remote-media | Sort-Object -Unique
  if($LASTEXITCODE -or !$modules){throw 'Missing media dependencies'}
