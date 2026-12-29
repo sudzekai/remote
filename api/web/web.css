@@ -568,19 +568,6 @@ article .answer {
   padding: 6px;
   background: #473962;
 }
-#cameras {
-  display: flex;
-  gap: 6px;
-  overflow: auto;
-  max-height: 30dvh;
-  flex: none;
-}
-#cameras video {
-  background: black;
-  max-width: 90%;
-  max-height: 30dvh;
-  border-radius: 12px;
-}
 dialog {
   max-width: min(420px, 94vw);
   max-height: 90dvh;
@@ -762,7 +749,7 @@ dialog header button {
   text-overflow: ellipsis;
 }
 #voice button:disabled {
-  display: none;
+  opacity: 0.65;
 }
 
 #palette {
@@ -780,4 +767,177 @@ dialog header button {
 #palette [aria-pressed='true'] {
   outline: 2px solid white;
   outline-offset: 1px;
+}
+
+.desktopIcon {
+  color: var(--light);
+  vertical-align: middle;
+  margin-right: 9px;
+}
+#voice button {
+  width: 44px;
+}
+#voice i,
+#attach i,
+#send i {
+  font-size: 21px;
+  -webkit-text-stroke: 0.35px;
+}
+#attach i {
+  font-size: 25px;
+}
+#deaf.mutedButton i {
+  position: relative;
+}
+#deaf.mutedButton i::after {
+  content: '';
+  position: absolute;
+  inset: 47% -12% auto;
+  border-top: 2px solid currentColor;
+  transform: rotate(45deg);
+  box-shadow: 0 2px var(--btn);
+}
+#settings .tabs {
+  display: flex;
+  padding: 4px;
+  gap: 4px;
+  border-radius: 14px;
+  background: var(--bg);
+  margin: 14px 0;
+}
+#settings .tabs button {
+  flex: 1;
+  background: none;
+  color: var(--dim);
+  padding: 8px;
+}
+#settings .tabs button.active {
+  background: #7153dc;
+  color: white;
+}
+#profilePanel > button,
+#listen {
+  margin-top: 12px;
+  width: 100%;
+}
+#soundPanel output {
+  float: right;
+  color: var(--light);
+  font-variant-numeric: tabular-nums;
+}
+#soundPanel input[type='range'] {
+  margin: 7px 0 0;
+  padding: 0;
+  cursor: pointer;
+  height: 24px;
+  display: block;
+}
+#soundPanel .check {
+  justify-content: space-between;
+  margin-top: 12px;
+}
+#soundPanel input[type='checkbox'] {
+  appearance: none;
+  flex: none;
+  margin: 0;
+  padding: 3px;
+  width: 42px;
+  height: 24px;
+  background: #494950;
+  cursor: pointer;
+}
+#soundPanel input[type='checkbox']:checked {
+  background: var(--a);
+}
+#soundPanel input[type='checkbox']::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+#soundPanel input[type='checkbox']:checked::before {
+  transform: translateX(18px);
+}
+#soundPanel select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.micTest {
+  margin-top: 17px;
+  border-radius: 15px;
+  background: var(--btn);
+  padding: 15px;
+}
+.meter {
+  height: 8px;
+  margin: 17px 0 8px;
+  position: relative;
+  border-radius: 8px;
+  background: #46454f;
+}
+#marker {
+  position: absolute;
+  top: -4px;
+  height: 16px;
+  width: 3px;
+  border-radius: 2px;
+  background: white;
+  transform: translateX(-50%);
+}
+#levelBar {
+  height: 100%;
+  border-radius: 8px;
+  background: #67d8b0;
+  width: 0;
+  transition: width 40ms;
+}
+#levelBar.hot {
+  background: #ff8998;
+}
+.readout {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: #cecedb;
+  font-variant-numeric: tabular-nums;
+}
+#micHint {
+  margin-top: 10px;
+  font-size: 12px;
+}
+#listen.danger {
+  background: #522e3a;
+}
+@media (max-width: 720px) {
+  #chat .desktopIcon {
+    display: none;
+  }
+  #settings {
+    padding: 16px;
+  }
+}
+
+@media (max-height: 740px) {
+  #settings {
+    padding: 14px;
+    max-height: 96dvh;
+  }
+  #settings .tabs {
+    margin: 8px 0;
+  }
+  #soundPanel label {
+    margin-top: 10px;
+  }
+  #soundPanel .micTest {
+    margin-top: 12px;
+    padding: 12px;
+  }
+  #micHint {
+    margin-top: 6px;
+    line-height: 1.35;
+  }
 }

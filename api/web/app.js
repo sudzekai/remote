@@ -328,19 +328,7 @@ function row(p, active, voice = false) {
   const r = el('div', 'person' + (active ? '' : ' off'))
   const name = el('span', '', p.name + (p.creator ? ' ♛' : ''))
   if (voice)
-    name.append(
-      el(
-        'small',
-        '',
-        p.deaf
-          ? 'Звук выключен'
-          : p.mute
-            ? 'Микрофон выключен'
-            : p.camera
-              ? 'Камера включена'
-              : 'В голосовом',
-      ),
-    )
+    name.append(el('small', '', p.deaf ? 'Звук выключен' : p.mute ? 'Микрофон выключен' : 'В голосовом'))
   r.append(avatar(p, active), name)
   return r
 }
@@ -386,7 +374,10 @@ function message(m) {
   answer.onclick = () => {
     reply = m.mid
     $('reply').hidden = false
-    $('reply').textContent = '×  ' + m.name + ' · ' + (m.text || m.filename).slice(0, 65)
+    $('reply').replaceChildren(
+      el('i', '', '\uf659'),
+      m.name + ' · ' + (m.text || m.filename).slice(0, 65),
+    )
     draft.focus()
   }
   body.append(
@@ -523,9 +514,12 @@ $('clear').onclick = async () => {
   await cache.clean()
   info('Кэш вложений очищен')
 }
-$('self').onclick = () => {
+$('self').onclick = () => settings(false)
+$('sound').onclick = () => settings(true)
+function settings(sound) {
   panel()
   $('nickname').value = person(state.me)?.name || state.me
+  audio.tab(sound)
   $('settings').showModal()
 }
 $('rename').onclick = () => send('nickname', { name: $('nickname').value.trim() })

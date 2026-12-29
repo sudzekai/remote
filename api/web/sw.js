@@ -1,9 +1,11 @@
-const cache = 'remote-shell-2.8.1-branding'
+const cache = 'remote-shell-2.8.1-audio'
 const files = [
   './',
   'web.css',
   'app.js',
   'voice.js',
+  'mic.js',
+  'gate.js',
   'cache.js',
   'remote.svg',
   'manifest.webmanifest',
