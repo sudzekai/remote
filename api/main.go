@@ -34,6 +34,7 @@ type state struct {
 	History []M
 }
 type request struct {
+	Reply               string
 	Rotation            rotation
 	Live, Stills        []string
 	Video               videoLimits
@@ -476,6 +477,15 @@ func (p *peer) handle(b []byte) {
 			return
 		}
 		m := M{"op": "chat", "name": s.db.Users[p.id].Name, "id": p.id, "text": t, "time": time.Now().UnixMilli()}
+		// Keep only the reference so removed messages disappear from quotes too.
+		if q.Reply != "" {
+			for _, original := range s.db.History {
+				if original["mid"] == q.Reply {
+					m["reply"] = q.Reply
+					break
+				}
+			}
+		}
 		p.activeAt = time.Now()
 		p.post(m)
 		return

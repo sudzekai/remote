@@ -174,6 +174,15 @@ public:
     void identity(QString server,QString user){
         space="volume/"+QString((server+"|"+user).toUtf8().toHex())+"/";me=user;
     }
+    void messageCue(bool mention){
+        if(!active||deaf||master==0||!tone.empty())return;
+        const int length=mention?11040:7680;
+        for(int i=0;i<length;++i){
+            const double t=i/48000.,phase=6.283185307*t*(mention?880:660);
+            const double envelope=std::min(1.,t*140)*std::exp(-22*t)*(1.-double(i)/length);
+            tone.push_back(short(4900*envelope*(std::sin(phase)+.18*std::sin(phase*2.03))));
+        }
+    }
     void streamCue(bool camera){
         if(!active||deaf||master==0||tone.size()>18000)return;
         // Two soft pulses for the camera, a rising sweep for screen sharing.

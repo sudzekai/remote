@@ -25,6 +25,7 @@
 #include "tray.h"
 #include "admin.h"
 #include "markdown.h"
+#include <QDesktopServices>
 #include "video.h"
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -168,6 +169,8 @@ class Bridge : public QObject {
         return result;
     }
     Audio audio{settings};
+    Audio alerts{settings};
+    QTimer endAlert;
     Audio preview{settings}; // Local output only. Never connected to the transport.
     QMediaDevices mediaDevices;
     QList<QAudioDevice> inputs=QMediaDevices::audioInputs(),outputs=QMediaDevices::audioOutputs();
@@ -333,6 +336,8 @@ public:
             bool ok=audio.selectOutput(d)&&preview.selectOutput(d);
             emit devicesChanged(true,ok);
         });
+        endAlert.setSingleShot(true);
+        connect(&endAlert,&QTimer::timeout,this,[this]{alerts.leave();});
         configureKeys();
         connect(&keyPoll,&QTimer::timeout,this,[this]{
             if(!joined)return;
@@ -366,7 +371,15 @@ public:
         connect(&deadline,&QTimer::timeout,this,[this]{closeRoom("Сервер не отвечает");});
     }
     Q_INVOKABLE void copyCode(QString code){QGuiApplication::clipboard()->setText(code);}
-    Q_INVOKABLE QString formatChat(const QString &value){return RemoteMarkdown::render(value);}
+    Q_INVOKABLE QVariantMap formatChat(QString text,QVariantMap members,QString self,bool reveal){
+        bool mentioned=false;
+        auto html=RemoteMarkdown::render(text,members,self,&mentioned,reveal);
+        return {{"html",html},{"mentioned",mentioned}};
+    }
+    Q_INVOKABLE bool openChatLink(QString link){
+        auto url=RemoteMarkdown::webLink(link);
+        return !url.isEmpty()&&QDesktopServices::openUrl(QUrl(url,QUrl::StrictMode));
+    }
     Q_INVOKABLE QString saved(){return settings.value("servers","").toString();}
     Q_INVOKABLE bool stored(QString address,QString tls,QString login,QString room){
         return !login.isEmpty()&&accounts.contains(accountKey(address,tls,login,room));
@@ -579,8 +592,12 @@ public:
         total=size;emit fileStatus(true,"Загрузка…");transferDeadline.start(35000);
         send({{"op","getFile"},{"target",id}});
     }
-    Q_INVOKABLE void notify(QString title,QString body){
-        tray.notify(title,body);
+    Q_INVOKABLE void messageSound(bool mention){
+        if(joined){audio.messageCue(mention);return;}
+        if(sound("headphonesMuted",0)||!sound("master",100)||endAlert.isActive())return;
+        alerts.setMaster(sound("master",100));
+        alerts.selectOutput(outputs.value(savedDevice(true)-1));
+        if(alerts.join()){alerts.messageCue(mention);endAlert.start(600);}
     }
     Q_INVOKABLE QStringList speakers()const{return audio.speakers();}
     Q_INVOKABLE void option(QString key,int value){settings.setValue("sound/"+key,value);settings.sync();configureKeys();}

@@ -796,16 +796,93 @@ ApplicationWindow {
     }
     property bool movingFile:false
     property int alerts:hub.sound("notifications",1)
-    function addMessage(m,live=false) {
-        const tag=!!me&&(m.text||"").toLowerCase().split(/[\s,!?;:()\[\]]+/).some(s=>s==="@"+me||s==="@"+me+".")
-        if(live&&m.id!==me){
-            if(tag)notice=m.name+" упоминает вас"
-            if(alerts>0&&(tag||(!win.active&&alerts===2)))hub.notify((tag?"Упоминание · ":"")+serverName,m.name+"  "+(m.text||m.filename))
+    property int toastCorner:hub.sound("toastCorner",3)
+    property int audioAlerts:hub.sound("audioAlerts",hub.sound("notifications",2))
+    property string replying:""
+    property string jumped:""
+    readonly property var chatMembers:{
+        const map=Object.create(null)
+        const members=people.concat(offlineNames).filter(p=>p.id)
+        for(const p of members)map[p.name.toLowerCase()]={id:p.id,name:p.name,color:String(nickColor(p.id))}
+        for(const p of members)map[p.id.toLowerCase()]={id:p.id,name:p.name,color:String(nickColor(p.id))}
+        return map
+    }
+    function messagePreview(text){return text.replace(/\|\|[^\n]*?\|\|/g,"[Спойлер]").replace(/\s+/g," ").trim().slice(0,120)}
+    function original(mid){
+        if(!mid)return null
+        for(let i=historyModel.count-1;i>=0;--i){
+            const row=historyModel.get(i)
+            if(row.mid===mid)return {index:i,author:row.author,body:messagePreview(row.rawText)}
         }
-        historyModel.append({attempted:false,localUrl:"",poster:"",rawText:(m.text||"")+" "+(m.filename||""),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,tagged:tag,body:hub.formatChat(m.text||""),fileId:m.file||"",fileName:m.filename||"",fileBytes:m.size||0,thumb:m.thumb||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
+        return null
+    }
+    function jumpTo(mid){
+        const row=original(mid)
+        if(!row){notice="Сообщение больше недоступно";return}
+        followEnd.stop();searching=false;backToChat()
+        Qt.callLater(()=>{
+            messages.cancelFlick();messages.forceLayout()
+            messages.positionViewAtIndex(row.index,ListView.Center)
+            jumped=mid;fadeJump.restart()
+        })
+    }
+    Timer {id:fadeJump;interval:1600;onTriggered:jumped=""}
+    function scrollDown(){
+        messages.cancelFlick()
+        followEnd.restart()
+        Qt.callLater(messages.scrollToLatest)
+    }
+    Timer {id:followEnd;interval:320;onTriggered:messages.scrollToLatest()}
+    Window {
+        id:toast;title:"Remote · Сообщение";transientParent:null
+        flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowDoesNotAcceptFocus
+        color:"transparent";width:348;height:112
+        property string author:""
+        property string preview:""
+        property string sender:""
+        property string mid:""
+        property bool mention:false
+        function present(msg,tag){
+            author=msg.name;preview=messagePreview(msg.text||msg.filename||"Вложение");sender=msg.id;mid=msg.mid||"";mention=tag
+            visible=true;place();dismiss.restart()
+        }
+        function place(){if(visible)hub.keepOverlay(toast,toastCorner%2,toastCorner<2?0:100)}
+        Connections {target:win;function onToastCornerChanged(){toast.place()}}
+        Timer {id:dismiss;interval:5500;onTriggered:toast.hide()}
+        Rectangle {
+            anchors.fill:parent;anchors.margins:4;radius:15;color:surface
+            border.color:toast.mention?accent:line
+            RowLayout {
+                anchors.fill:parent;anchors.margins:14;spacing:12
+                Photo {uid:toast.sender;nick:toast.author;highlight:false;Layout.preferredWidth:40;Layout.preferredHeight:40}
+                ColumnLayout {
+                    Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
+                    LabelText {text:(toast.mention?"Упоминание · ":"")+serverName;color:dim;font.pixelSize:12;Layout.fillWidth:true;Layout.minimumWidth:0}
+                    LabelText {text:toast.author;color:nickColor(toast.sender);font.bold:true;Layout.fillWidth:true;Layout.minimumWidth:0}
+                    LabelText {text:toast.preview;wrapMode:Text.Wrap;maximumLineCount:2;Layout.fillWidth:true;Layout.minimumWidth:0}
+                }
+            }
+            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:{
+                toast.hide()
+                if(win.visibility===Window.Minimized)win.showNormal();else win.show()
+                win.raise();win.requestActivate();jumpTo(toast.mid)
+            }}
+            ToolIcon {anchors.right:parent.right;anchors.top:parent.top;anchors.margins:5;glyph:"\uf659";hint:"Закрыть";implicitHeight:26;size:14;onClicked:toast.hide()}
+        }
+    }
+    function addMessage(m,live=false) {
+        const mine=m.id===me
+        const follow=!live||mine||messages.atYEnd||followEnd.running
+        if(live&&mine)searching=false
+        if(live&&!mine){
+            const tag=hub.formatChat(m.text||"",chatMembers,me,false).mentioned
+            if(alerts===2||(alerts===1&&tag))toast.present(m,tag)
+            if(audioAlerts===2||(audioAlerts===1&&tag))hub.messageSound(tag)
+        }
+        historyModel.append({attempted:false,localUrl:"",poster:"",rawText:(m.text||"")+" "+(m.filename||""),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",fileId:m.file||"",fileName:m.filename||"",fileBytes:m.size||0,thumb:m.thumb||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
         if(historyModel.count>depth)historyModel.remove(0)
         if(live&&m.file)fetchIndex=historyModel.count-1
-        Qt.callLater(()=>messages.positionViewAtEnd())
+        if(follow)scrollDown()
     }
     Connections {
         id:roomEvents;target: hub
@@ -849,6 +926,7 @@ ApplicationWindow {
         function onEnded(){presenting=false;metrics=""}
         function onCameraEnded(){cameraOn=false}
         function onOffline(why){
+            toast.hide();replying="";jumped="";followEnd.stop()
             typists=[];composer.stopTyping();joined=false;deaf=false;micOn=false;presenting=false;notice="";shareDialog.close();camDialog.close();cameraOn=false
             win.setVideoFull(false);sharing=""
             busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
@@ -871,6 +949,7 @@ ApplicationWindow {
             case "accountDeleted":
                 forgetAccount();hub.closeRoom("Аккаунт удалён");break
             case "userDeleted":{
+                if(toast.sender===m.id)toast.hide()
                 for(let j=historyModel.count-1;j>=0;--j)if(historyModel.get(j).uid===m.id)historyModel.remove(j)
                 const nextAvatars=Object.assign({},avatars);delete nextAvatars[m.id];avatars=nextAvatars
                 if(memberMenu.targetId===m.id)memberMenu.close()
@@ -878,6 +957,8 @@ ApplicationWindow {
                 break
             }
             case "removed":
+                if(replying===m.mid)replying=""
+                if(toast.mid===m.mid)toast.hide()
                 for(let k=historyModel.count-1;k>=0;--k)if(historyModel.get(k).mid===m.mid){historyModel.remove(k);break}
                 break
             case "appearance":
@@ -934,7 +1015,7 @@ ApplicationWindow {
             case "idle":if(joined)toggleJoin();notice="Отключено за неактивность";break
             case "reloadChat":storageConfig(m);break
             case "chat":typingStatus(m.id,false);addMessage(m,true);break
-            case "clear": historyModel.clear();break
+            case "clear": replying="";toast.hide();historyModel.clear();break
             }
         }
     }
@@ -1287,6 +1368,13 @@ ApplicationWindow {
                 }
                 ListView {
                     id:messages;visible:!voiceSpace;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:historyModel;spacing:0
+                    function scrollToLatest(){
+                        if(!followEnd.running&&!atYEnd&&moving)return
+                        forceLayout();positionViewAtEnd()
+                    }
+                    onContentHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
+                    onHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
+                    onMovementStarted:followEnd.stop()
                     LabelText { anchors.centerIn:parent;visible:!historyModel.count;color:dim;text:"Сообщений пока нет" }
                     delegate:RowLayout {
                         id:messageRow
@@ -1303,11 +1391,18 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth:true;spacing:9
                                 LabelText {
-                                    text:author;color:nickColor(model.uid);font.weight:Font.DemiBold
-                                    Layout.maximumWidth:Math.max(60,messageRow.width-165)
+                                    text:author;color:win.jumped===model.mid?accent:nickColor(model.uid);font.weight:Font.DemiBold
+                                    Layout.maximumWidth:Math.max(60,messageRow.width-205)
                                 }
+                                LabelText {visible:!!win.jumped&&win.jumped===model.mid;text:"↳";color:accent}
                                 LabelText {text:whenText;font.pixelSize:12;color:dim}
                                 Item {Layout.fillWidth:true}
+                                ToolIcon {
+                                    visible:!!model.mid&&!textLocked
+                                    opacity:rowHover.hovered||hovered||visualFocus?1:0
+                                    implicitHeight:28;size:16;glyph:"\uf51f";hint:"Ответить"
+                                    onClicked:{win.replying=model.mid;composer.forceActiveFocus()}
+                                }
                                 ToolIcon {
                                     id:removeMessage;visible:!!model.mid&&(own||admin)
                                     opacity:rowHover.hovered||hovered||visualFocus?1:0
@@ -1316,9 +1411,30 @@ ApplicationWindow {
                                     glyph:"\uf5dd";hint:"Удалить сообщение";onClicked:deleteDialog.ask("deleteMessage",model.mid)
                                 }
                             }
-                            LabelText {
-                                visible:!!body;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
-                                text:body;textFormat:Text.RichText;elide:Text.ElideNone;color:tagged?accent:ink;font.bold:tagged;lineHeight:1.13
+                            Rectangle {
+                                readonly property var quote:win.original(model.replyId)
+                                visible:!!model.replyId;Layout.fillWidth:true;Layout.minimumWidth:0;implicitHeight:36;radius:7;color:tint
+                                Rectangle {width:3;height:parent.height;radius:2;color:accent}
+                                LabelText {anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:8;verticalAlignment:Text.AlignVCenter
+                                    text:parent.quote?parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно";color:dim;font.pixelSize:13}
+                                MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:jumpTo(model.replyId)}
+                            }
+                            TextEdit {
+                                id:chatText
+                                property bool reveal:false
+                                visible:!!model.sourceText;Layout.fillWidth:true;Layout.minimumWidth:0
+                                wrapMode:TextEdit.Wrap;readOnly:true;selectByMouse:true;selectByKeyboard:true
+                                text:hub.formatChat(model.sourceText,win.chatMembers,win.me,reveal).html
+                                textFormat:TextEdit.RichText;color:ink;selectionColor:win.brandColor;selectedTextColor:"white"
+                                font.family:"Segoe UI";font.pixelSize:14
+                                onLinkActivated:link=>{
+                                    if(link==="spoiler:show"){reveal=true;return}
+                                    if(!hub.openChatLink(link))notice="Не удалось открыть ссылку"
+                                }
+                                HoverHandler {id:linkHover;cursorShape:chatText.hoveredLink?Qt.PointingHandCursor:Qt.IBeamCursor}
+                                ToolTip.visible:linkHover.hovered&&chatText.hoveredLink.startsWith("http")
+                                ToolTip.text:chatText.hoveredLink
+                                ToolTip.delay:400
                             }
                             LabelText {visible:model.removed;text:"Вложение удалено";color:dim;font.italic:true}
                             Item {
@@ -1383,18 +1499,45 @@ ApplicationWindow {
                     Layout.fillWidth:true;Layout.leftMargin:4;font.pixelSize:13;font.weight:Font.DemiBold
                 }
                 RowLayout {
+                    visible:!voiceSpace&&!!replying;Layout.fillWidth:true;spacing:8
+                    readonly property var quote:win.original(replying)
+                    LabelText {text:parent.quote?"Ответ для "+parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно"
+                        Layout.fillWidth:true;Layout.minimumWidth:0;color:accent;font.pixelSize:13}
+                    ToolIcon {glyph:"\uf659";hint:"Отменить ответ";implicitHeight:27;size:15;onClicked:replying=""}
+                }
+                RowLayout {
                     visible:!voiceSpace;spacing:8
                     ToolIcon {glyph:"\uf4b3";implicitHeight:46;size:26;reinforced:true;enabled:!movingFile&&!textLocked;hint:"Вложить файл до "+attachmentLimit+" МБ";onClicked:hub.sendFile()}
-                    Field { id:composer;enabled:!textLocked;placeholderText:textLocked?"Отправка ограничена · "+restrictionText(restriction(me,"text")):"Сообщение";maximumLength:2000
+                    ScrollView {
+                        Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:Math.max(46,Math.min(136,composer.contentHeight+24))
+                        clip:true;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                        TextArea { id:composer;enabled:!textLocked;placeholderText:textLocked?"Отправка ограничена · "+restrictionText(restriction(me,"text")):"Сообщение"
+                        wrapMode:TextEdit.Wrap;selectByMouse:true;font.pixelSize:15
+                        color:ink;selectionColor:win.brandColor;placeholderTextColor:dim
+                        padding:12;leftPadding:14
+                        background:Rectangle {radius:10;color:win.input;border.color:composer.activeFocus?accent:line}
                         onPressed: { forceActiveFocus() }
+                        function decorate(mark){
+                            const start=selectionStart,end=selectionEnd
+                            insert(end,mark);insert(start,mark)
+                            select(start+mark.length,end+mark.length)
+                        }
                         Keys.priority:Keys.BeforeItem
                         Keys.onPressed:event=>{
-                            if(event.matches(StandardKey.Paste)){
+                            if(event.modifiers===Qt.ControlModifier){
+                                const mark=event.key===Qt.Key_B?"**":event.key===Qt.Key_I?"__":event.key===Qt.Key_U?"++":""
+                                if(mark){event.accepted=true;decorate(mark);return}
+                            }
+                            if((event.key===Qt.Key_Return||event.key===Qt.Key_Enter)&&!(event.modifiers&Qt.ShiftModifier)&&!inputMethodComposing){
+                                event.accepted=true
+                                if(!event.isAutoRepeat)submit()
+                            }else if(event.key===Qt.Key_Escape&&replying){replying="";event.accepted=true}
+                            else if(event.matches(StandardKey.Paste)){
                                 event.accepted=true
                                 if(!event.isAutoRepeat&&!hub.pasteAttachment())composer.paste()
                             }
                         }
-                        readonly property string query:(/(?:^|\s)@([a-z0-9._-]*)$/i.exec(text)||[])[1]??"!"
+                        readonly property string query:(/(?:^|\s)@([^\s@]*)$/.exec(text)||[])[1]??"!"
                         property bool typing:false
                         function stopTyping(){
                             pauseTyping.stop();refreshTyping.stop()
@@ -1403,14 +1546,19 @@ ApplicationWindow {
                         }
                         Timer {id:pauseTyping;interval:2400;onTriggered:composer.stopTyping()}
                         Timer {id:refreshTyping;interval:1700;repeat:true;onTriggered:hub.send({op:"typing",value:true})}
-                        onTextEdited:{
+                        onTextChanged:{
                             if(!connected||!text.trim()){stopTyping();return}
                             if(!typing){typing=true;hub.send({op:"typing",value:true});refreshTyping.start()}
                             pauseTyping.restart()
                         }
                         onActiveFocusChanged:if(!activeFocus)stopTyping()
-                        function submit(){if(text.trim()){stopTyping();hub.send({op:"chat",text:text});clear();forceActiveFocus()}}
-                        onAccepted:submit()
+                        function submit(){
+                            if(!text.trim()||textLocked)return
+                            if(Array.from(text.trim()).length>2000){notice="В сообщении больше 2000 символов";return}
+                            stopTyping();hub.send({op:"chat",text:text,reply:replying});replying=""
+                            searching=false;clear();forceActiveFocus();scrollDown()
+                        }
+                        }
                     }
                     ToolIcon {glyph:"\uf6b9";size:21;hint:"Отправить";enabled:!textLocked;active:true;implicitHeight:46;onClicked:composer.submit() }
                 }
@@ -2262,7 +2410,12 @@ ApplicationWindow {
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                     visible:soundDialog.tab==="Уведомления";spacing:9
-                    Picker {Layout.fillWidth:true;model:["Отключены","Только упоминания","Упоминания и сообщения в фоне"];currentIndex:alerts;onActivated:{alerts=currentIndex;hub.notifications(currentIndex)}}
+                    LabelText {text:"Всплывающие уведомления Remote";font.bold:true}
+                    Picker {Layout.fillWidth:true;model:["Отключены","Только упоминания","Все сообщения"];currentIndex:alerts;onActivated:{alerts=currentIndex;hub.notifications(currentIndex);toast.hide()}}
+                    LabelText {text:"Положение на экране";color:dim}
+                    Picker {Layout.fillWidth:true;enabled:alerts>0;model:["Слева вверху","Справа вверху","Слева внизу","Справа внизу"];currentIndex:toastCorner;onActivated:{toastCorner=currentIndex;hub.option("toastCorner",currentIndex)}}
+                    LabelText {text:"Звук сообщений";font.bold:true}
+                    Picker {Layout.fillWidth:true;model:["Отключён","Только упоминания","Все сообщения"];currentIndex:audioAlerts;onActivated:{audioAlerts=currentIndex;hub.option("audioAlerts",currentIndex)}}
                     LabelText {text:"Введите @ в чате и выберите участника.";color:dim}
                 }
                 ColumnLayout {

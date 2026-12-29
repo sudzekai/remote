@@ -96,8 +96,17 @@ func TestRoom(t *testing.T) {
 		expect(b, *admin+"|"+line)
 	}
 	fmt.Fprintln(b, `{"op":"chat","text":"Hello"}`)
-	if expect(a, "chat")["text"] != "Hello" {
+	original := expect(a, "chat")
+	if original["text"] != "Hello" {
 		t.Fatal("chat")
+	}
+	a.Write(wire(M{"op": "chat", "text": "Reply", "reply": original["mid"]}))
+	if result := expect(a, "chat"); result["reply"] == nil || result["reply"] != original["mid"] {
+		t.Fatal("missing reply")
+	}
+	a.Write(wire(M{"op": "chat", "text": "Gone", "reply": "unknown"}))
+	if expect(a, "chat")["reply"] != nil {
+		t.Fatal("invalid reply")
 	}
 	fmt.Fprintln(a, `{"op":"ban","target":"guest"}`)
 	for {
