@@ -71,6 +71,34 @@ func (c *webSocket) SetReadDeadline(t time.Time) error  { return c.ws.SetReadDea
 
 func (h *catalog) webRoutes(mux *http.ServeMux) {
 	b := browserSessions{entries: make(map[[32]byte]*webLogin)}
+	mux.HandleFunc("/web/files/", func(w http.ResponseWriter, r *http.Request) {
+		var p *peer
+		if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			if x, found := fileSessions.Load(t); found {
+				p = x.(*peer)
+			}
+		} else if c, e := r.Cookie(cookieName); e == nil {
+			if origin := r.Header.Get("Origin"); (r.Method != "GET" && r.Method != "HEAD" || origin != "") && origin != "https://"+r.Host {
+				http.Error(w, "Origin", 403)
+				return
+			}
+			b.Lock()
+			s := b.entries[sha256.Sum256([]byte(c.Value))]
+			if s != nil && time.Now().Before(s.expiry) && s.socket != nil {
+				s.room.mu.Lock()
+				if x := s.room.online[s.login]; x != nil && x.Conn == s.socket && s.room.db.Users[s.login].Hash == s.verified {
+					p = x
+				}
+				s.room.mu.Unlock()
+			}
+			b.Unlock()
+		}
+		if p == nil {
+			http.Error(w, "Войдите снова", 401)
+			return
+		}
+		p.serveFile(w, r, strings.TrimPrefix(r.URL.Path, "/web/files/"))
+	})
 	files, _ := fs.Sub(browserFiles, "web")
 	static := http.StripPrefix("/web/", http.FileServer(http.FS(files)))
 	mux.HandleFunc("/web/", func(w http.ResponseWriter, r *http.Request) {

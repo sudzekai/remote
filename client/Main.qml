@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtMultimedia
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -267,7 +268,6 @@ ApplicationWindow {
     }
     property string metrics:""
     property string notice:""
-    property string transferStatus:""
     onNoticeChanged:{if(notice)hideNotice.restart();else hideNotice.stop()}
     Timer {id:hideNotice;interval:4800;onTriggered:notice=""}
     function updateMic(on){micOn=hub.mic(on,micName,rn&&!krisp)}
@@ -616,42 +616,98 @@ ApplicationWindow {
     property int depth:150
     property int attachmentLimit:100
     property bool searching:false
-    property int fetchIndex:-1
-    property string pendingMedia:""
-    property bool pendingSave:false
-    function mediaAction(id,save){
-        pendingMedia=id;pendingSave=save
-        runMediaAction()
-    }
-    function runMediaAction(){
-        const id=pendingMedia
-        if(!id)return
-        for(let i=0;i<historyModel.count;i++){
-            const item=historyModel.get(i)
-            if(item.fileId!==id)continue
-            pendingMedia=""
-            if(!hub.mediaAction(id,item.fileName,item.fileBytes,pendingSave))pendingMedia=id
-            return
+    property var drafts:[]
+    property var transfers:({})
+    property var attachmentFrames:({})
+    property bool sending:false
+    readonly property bool canPost:!sending&&!textLocked&&drafts.every(f=>f.state==="ready")
+    function bytes(n){return (n>=1048576?(n/1048576).toFixed(1)+" РњР‘":Math.ceil(n/1024)+" РљР‘").replace(".",",")}
+    function media(f){return !f.removed&&(f.kind==="image"||f.kind==="video")}
+    function filesOf(m){
+        const files=m.attachments||(m.file?[{file:m.file,filename:m.filename,size:m.size}]:[])
+        for(let f of files){
+            if(!f.kind)f.kind=/\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(f.filename)?"image":/\.(mp4|mov|webm|mkv|avi)$/i.test(f.filename)?"video":/\.(aac|mp3|wav|flac|ogg|opus|m4a)$/i.test(f.filename)?"audio":"file"
+            if(!f.removed)hub.fetchFile(f,media(f)||f.kind==="audio"?"auto":"check")
         }
-        pendingMedia=""
+        return files
     }
-    Timer {interval:120;running:connected&&!!pendingMedia&&!movingFile&&!pasteDialog.visible;repeat:true;onTriggered:runMediaAction()}
     Popup {
         id:mediaMenu;parent:Overlay.overlay;modal:true;focus:true;padding:5;width:185
-        property string mediaId:""
-        function at(id,pos){
-            mediaId=id
-            x=Math.max(6,Math.min(pos.x,win.width-width-6))
-            y=Math.max(6,Math.min(pos.y,win.height-implicitHeight-6))
-            open()
+        property var file
+        function at(f,pos){
+            file=f;x=Math.max(6,Math.min(pos.x,win.width-width-6))
+            y=Math.max(6,Math.min(pos.y,win.height-implicitHeight-6));open()
         }
         background:Rectangle {color:surface;border.color:line;radius:13}
-        contentItem:Action {
-            text:"Сохранить как…"
-            onClicked:{const id=mediaMenu.mediaId;mediaMenu.close();mediaAction(id,true)}
+        contentItem:Action {text:"РЎРѕС…СЂР°РЅРёС‚СЊ РєР°РєвЂ¦";onClicked:{mediaMenu.close();hub.fetchFile(mediaMenu.file,"save")}}
+    }
+    component Cover:Image {
+        id:pic;asynchronous:true;fillMode:Image.PreserveAspectCrop;sourceSize.width:720
+        layer.enabled:true
+        layer.effect: MultiEffect {maskEnabled:true;maskSource:roundMask}
+        Rectangle {id:roundMask;anchors.fill:parent;radius:12;layer.enabled:true;visible:false;color:ink}
+    }
+    component Ring: Rectangle {
+        id:ring;property var job:({})
+        property string kind:"file"
+        property string filename:""
+        readonly property bool busy:["active","preparing","queued"].includes(job.state)
+        readonly property real progress:job.done&&job.size?Math.min(1,job.done/job.size):0
+        width:40;height:40;radius:kind==="file"||kind==="audio"?12:20;color:Qt.alpha(surface,.82)
+        LabelText {anchors.centerIn:parent;font.family:bootstrap.name;font.pixelSize:19;color:ring.job.state==="error"?negative:ink
+            text:ring.job.state==="error"?"\uf130":ring.kind==="video"?"\uf4f4":ring.kind==="audio"?"\uf4a4":ring.kind==="image"?"\uf42a":/\.(zip|7z|rar|gz)$/i.test(ring.filename)?"\uf3c0":"\uf38b"}
+        Canvas {id:arc;anchors.fill:parent;visible:ring.busy
+            property color stroke:accent
+            onStrokeChanged:requestPaint()
+            onVisibleChanged:requestPaint()
+            onPaint:{const c=getContext("2d");c.reset();c.lineWidth=3;c.strokeStyle=stroke;c.beginPath();c.arc(width/2,height/2,width/2-2,-Math.PI/2,ring.progress*2*Math.PI-Math.PI/2);c.stroke()}
+        }
+        onProgressChanged:arc.requestPaint()
+    }
+    component FileTile:Rectangle {
+        id:tile;required property var file
+        property var gallery:[]
+        property int place:0
+        readonly property var job:transfers[file.file]||({})
+        readonly property bool missing:!!file.removed||job.state==="removed"
+        readonly property bool ready:job.state==="ready"
+        readonly property bool visual:media(file)&&!missing
+        readonly property bool active:job.state==="queued"||job.state==="active"
+        radius:12;color:tint
+        LabelText {visible:tile.missing;anchors.centerIn:parent;text:"Р’Р»РѕР¶РµРЅРёРµ СѓРґР°Р»РµРЅРѕ";color:dim}
+        Cover {anchors.fill:parent;visible:tile.visual;source:!visible?"":tile.file.kind==="video"?attachmentFrames[tile.file.file]||"":tile.job.url||""}
+        Ring {visible:!tile.missing&&(!tile.visual||!tile.ready||tile.file.kind==="video")
+            x:tile.visual?(parent.width-width)/2:8;anchors.verticalCenter:parent.verticalCenter;kind:tile.file.kind;filename:tile.file.filename||"";job:tile.job}
+        MouseArea {anchors.fill:parent;enabled:!tile.missing;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
+            onClicked:mouse=>{
+                if(!tile.ready)hub.fetchFile(tile.file,tile.active?"cancel":"get")
+                else if(mouse.button===Qt.RightButton)mediaMenu.at(tile.file,mapToItem(Overlay.overlay,mouse.x,mouse.y))
+                else if(tile.visual)viewer.show(tile.gallery,tile.place)
+                else hub.fetchFile(tile.file,"open")
+            }
+        }
+        RowLayout {anchors.fill:parent;anchors.leftMargin:tile.visual?6:58;anchors.rightMargin:6
+            visible:!tile.missing&&(!tile.visual||!tile.ready)
+            ColumnLayout {Layout.fillWidth:true;spacing:2;Layout.alignment:Qt.AlignBottom;Layout.bottomMargin:tile.visual?5:9
+                RowLayout {visible:!tile.visual;Layout.fillWidth:true
+                    LabelText {Layout.maximumWidth:Math.max(28,tile.width-208);text:tile.file.filename||"";elide:Text.ElideMiddle}
+                    LabelText {color:dim;visible:!tile.active;text:"В· "+bytes(tile.file.size||0)}
+                    Item {Layout.fillWidth:true}
+                }
+                LabelText {visible:!tile.ready;Layout.fillWidth:true;color:tile.job.error?negative:dim;font.pixelSize:12
+                    text:tile.active?bytes(tile.job.done)+" / "+bytes(tile.file.size)+" В· "+Math.floor(tile.job.done*100/tile.file.size)+"%  Г—":tile.job.error?"РџРѕРІС‚РѕСЂРёС‚СЊ В· "+tile.job.error:"РЎРєР°С‡Р°С‚СЊ"}
+                Loader {active:tile.file.kind==="audio"&&tile.ready;Layout.fillWidth:true
+                    sourceComponent:RowLayout {
+                        MediaPlayer {id:song;source:tile.job.url||"";audioOutput:AudioOutput {volume:master.value/100}}
+                        ToolIcon {glyph:song.playing?"\uf4c3":"\uf4f4";hint:song.playing?"РџР°СѓР·Р°":"РЎР»СѓС€Р°С‚СЊ";onClicked:song.playing?song.pause():song.play()}
+                        Level {Layout.fillWidth:true;to:Math.max(1,song.duration);value:song.position;onMoved:song.position=value}
+                    }
+                }
+            }
+            ToolIcon {visible:tile.ready&&!tile.visual;glyph:"\uf3d8";hint:"РћС‚РєСЂС‹С‚СЊ РїР°РїРєСѓ";onClicked:hub.openDownloads()}
         }
     }
-    property real cacheSize:0
+
     function words(s){return s.toLowerCase().match(/[\p{L}\p{N}_]+/gu)||[]}
     function matches(row) {
         if(!searching)return true
@@ -663,23 +719,13 @@ ApplicationWindow {
         return terms.every(w=>tokens.includes(w))
     }
     function storageConfig(m){
+        viewer.close();mediaMenu.close()
         depth=m.storage?.Depth||150;attachmentLimit=m.storage?.MaxMB||100
         historyModel.clear()
         for(const msg of (m.history||[]))addMessage(msg)
-        fetchIndex=historyModel.count-1
+
     }
-    Timer {
-        interval:300;repeat:true;running:connected&&!pendingMedia&&fetchIndex>=0&&!movingFile&&!pasteDialog.visible
-        onTriggered:{
-            while(fetchIndex>=0){
-                const row=historyModel.get(fetchIndex--)
-                if(!row||!row.fileId||row.attempted||!/\.(png|jpe?g|bmp|webp|gif|mp4|mov|mkv|avi|webm)$/i.test(row.fileName))continue
-                if(hub.prefetch(row.fileId,row.fileName,row.fileBytes))historyModel.setProperty(fetchIndex+1,"attempted",true)
-                else ++fetchIndex
-                break
-            }
-        }
-    }
+
     component LabelText: Text {
         color: ink; font.pixelSize: 14; font.family: "Segoe UI"
         elide: Text.ElideRight; textFormat: Text.PlainText
@@ -866,7 +912,6 @@ ApplicationWindow {
     Timer {interval:350;repeat:true;running:typists.length>0
         onTriggered:if(typists.some(p=>p.until<=Date.now()))typists=typists.filter(p=>p.until>Date.now())
     }
-    property bool movingFile:false
     property int alerts:hub.sound("notifications",1)
     property int toastCorner:hub.sound("toastCorner",3)
     property int audioAlerts:hub.sound("audioAlerts",hub.sound("notifications",2))
@@ -951,9 +996,10 @@ ApplicationWindow {
             if(alerts===2||(alerts===1&&tag))toast.present(m,tag)
             if(audioAlerts===2||(audioAlerts===1&&tag))hub.messageSound(tag)
         }
-        historyModel.append({attempted:false,localUrl:"",poster:"",rawText:(m.text||"")+" "+(m.filename||""),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",fileId:m.file||"",fileName:m.filename||"",fileBytes:m.size||0,thumb:m.thumb||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
+        const files=filesOf(m)
+        historyModel.append({attachmentsJSON:JSON.stringify(files),rawText:(m.text||"")+" "+files.map(f=>f.filename).join(" "),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",fileId:m.file||"",fileName:m.filename||files[0]?.filename||"",fileBytes:m.size||0,thumb:m.thumb||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
         if(historyModel.count>depth)historyModel.remove(0)
-        if(live&&m.file)fetchIndex=historyModel.count-1
+
         if(follow)scrollDown()
     }
     Connections {
@@ -976,28 +1022,11 @@ ApplicationWindow {
             if(index===0&&!deaf)toggleMic()
             if(index===1)toggleDeaf()
         }
-        function onConfirmPaste(names,preview){
-            pasteDialog.names=names;pasteDialog.preview=preview;pasteDialog.open()
-        }
-        function onFileStatus(busy,text){movingFile=busy;transferStatus=busy?text:"";notice=busy?"":text}
+        function onDraftsChanged(items){drafts=items}
+        function onDownloadChanged(id,item){transfers=Object.assign({},transfers,{[id]:item})}
         function onLatency(ms){ping=ms}
         function onSnapshot(key,image,blur){if(feeds.includes(key)){let map=Object.assign({},shots);map[key]={image:image,blur:blur};shots=map}}
-        function onPosterReady(id,jpeg){
-            for(let i=0;i<historyModel.count;i++){
-                const row=historyModel.get(i)
-                if(row.fileId===id&&row.localUrl){historyModel.setProperty(i,"poster",jpeg);break}
-            }
-        }
-        function onCached(id,url){
-            for(let i=0;i<historyModel.count;i++)if(historyModel.get(i).fileId===id)historyModel.setProperty(i,"localUrl",url.toString())
-            if(soundDialog.visible)cacheSize=hub.cacheBytes(false)
-        }
-        function onFileSaved(url){roomEvents.openMedia(url)}
-        function openMedia(url){
-            const path=url.toString().toLowerCase()
-            if(/\.(mp4|mov|mkv|webm|avi)$/.test(path)){viewer.movie=true;player.source=url;viewer.open();player.play()}
-            else if(/\.(png|jpe?g|bmp|webp|gif)$/.test(path)){viewer.movie=false;photoView.source=url;viewer.open()}
-        }
+        function onPosterReady(id,jpeg){attachmentFrames=Object.assign({},attachmentFrames,{[id]:"data:image/jpeg;base64,"+jpeg})}
         function onNote(text){notice=text}
         function onStats(text){metrics=text}
         function onEnded(){presenting=false;metrics=""}
@@ -1009,16 +1038,21 @@ ApplicationWindow {
             busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
             limits={};issuedCode="";moderationInfo="";staffPassword.clear();staffLogin.clear();staffName.clear()
             limitDialog.close();deleteDialog.close();registration="open"
-            mediaMenu.close();pendingMedia="";ping=-1;previewQueue=[];fetchIndex=-1;searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();pasteDialog.close();composer.clear();creator=false;memberMenu.close()
+            mediaMenu.close();transfers={};attachmentFrames={};sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
         }
         function onEventData(m) {
             switch(m.op){
+            case "batch":
+                sending=false;hub.batchResult(m.ok)
+                if(m.ok){replying="";composer.clear();composer.forceActiveFocus();searching=false;scrollDown()}
+                else notice="Не удалось отправить. Повторите загрузку"
+                break
             case "limits":
                 clockOffset=m.now-Date.now();serverClock=m.now;limits=m.items
                 if(voiceLocked&&joined)toggleJoin()
                 if(screenLocked){shareDialog.close();if(presenting)hub.stopShare()}
                 if(cameraLocked){camDialog.close();if(cameraOn)hub.stopCamera()}
-                if(textLocked){pasteDialog.close();composer.stopTyping()}
+                if(textLocked){composer.stopTyping();hub.batchResult(true)}
                 break
             case "invite":
                 if(admin){issuedCode=m.code;codeUntil=m.expires;moderationInfo=""}
@@ -1034,6 +1068,7 @@ ApplicationWindow {
                 break
             }
             case "removed":
+                viewer.close()
                 if(replying===m.mid)replying=""
                 if(toast.mid===m.mid)toast.hide()
                 for(let k=historyModel.count-1;k>=0;--k)if(historyModel.get(k).mid===m.mid){historyModel.remove(k);break}
@@ -1057,7 +1092,7 @@ ApplicationWindow {
                 if(["invite","createAccount","deleteAccount","limit"].includes(m.action))moderationInfo=m.text
                 if(m.action==="createAccount"&&m.ok){staffLogin.clear();staffName.clear();staffPassword.clear()}
                 if(m.action==="deleteSelf"&&!m.ok)deleteDialog.problem=m.text
-                
+
                 break
             case "serverInfo":persist(m);busy=false;error="Сервер сохранён";break
             case "welcome":
@@ -1333,7 +1368,7 @@ ApplicationWindow {
         Rectangle {
             id:stage;Layout.fillWidth:true;Layout.fillHeight:true
             Rectangle {
-                visible:!!notice&&!videoFull&&!movingFile;z:5
+                visible:!!notice&&!videoFull;z:5
                 anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:76
                 radius:12;color:tint;border.color:Qt.alpha(win.accent,.42)
                 width:Math.min(stage.width-40,infoText.implicitWidth+34);height:infoText.height+20
@@ -1455,9 +1490,8 @@ ApplicationWindow {
                     LabelText { anchors.centerIn:parent;visible:!historyModel.count;color:dim;text:"Сообщений пока нет" }
                     delegate:RowLayout {
                         id:messageRow
-                        readonly property bool isVideo:!!model.fileId&&/\.(mp4|mov|mkv|avi|webm)$/i.test(model.fileName)
-                        readonly property bool isMedia:isVideo||isPicture
-                        readonly property bool isPicture:!!model.fileId&&/\.(png|jpe?g|bmp|webp|gif)$/i.test(model.fileName)
+                        readonly property var items:JSON.parse(model.attachmentsJSON||"[]")
+                        readonly property var album:items.filter(f=>win.media(f))
                         visible:win.matches(model)
                         height:visible?implicitHeight+15:0
                         width:messages.width;spacing:11
@@ -1530,49 +1564,56 @@ ApplicationWindow {
                                 ToolTip.delay:400
                             }
                             LabelText {visible:model.removed;text:"Вложение удалено";color:dim;font.italic:true}
-                            Item {
-                                id:mediaCard
-                                visible:messageRow.isMedia||!!thumb
-                                Layout.preferredWidth:messageRow.isVideo?260:preview.ready?Math.min(260,preview.implicitWidth*180/Math.max(1,preview.implicitHeight)):240
-                                Layout.preferredHeight:messageRow.isVideo?146:preview.ready?Math.min(180,preview.implicitHeight*260/Math.max(1,preview.implicitWidth)):84
-                                Layout.maximumWidth:Math.max(1,messages.width-50)
-                                Image {
-                                    id:preview;anchors.fill:parent;asynchronous:true;autoTransform:true
-                                    readonly property bool ready:status===Image.Ready
-                                    sourceSize:Qt.size(520,360);fillMode:Image.PreserveAspectFit
-                                    readonly property string jpeg:model.poster||model.thumb
-                                    source:messageRow.isPicture&&model.localUrl?model.localUrl:jpeg?"data:image/jpeg;base64,"+jpeg:""
-                                }
-                                Rectangle {
-                                    visible:!preview.ready;anchors.fill:parent;color:input;radius:12
-                                    LabelText {anchors.horizontalCenter:parent.horizontalCenter;y:messageRow.isVideo?parent.height-height-12:(parent.height-height)/2;width:parent.width-24;horizontalAlignment:Text.AlignHCenter;text:fileName;color:dim;elide:Text.ElideMiddle}
-                                }
-                                Rectangle {
-                                    visible:messageRow.isVideo;anchors.centerIn:parent
-                                    width:48;height:48;radius:24;color:mediaClick.containsMouse?brandColor:"#b0000000"
-                                    LabelText {anchors.centerIn:parent;anchors.horizontalCenterOffset:1;font.family:bootstrap.name;font.pixelSize:29;color:"white";text:"\uf4f4"}
-                                }
-                                MouseArea {
-                                    id:mediaClick;anchors.fill:parent;enabled:messageRow.isMedia;hoverEnabled:true
-                                    cursorShape:Qt.PointingHandCursor;acceptedButtons:Qt.LeftButton|Qt.RightButton
-                                    onClicked:mouse=>{
-                                        if(mouse.button===Qt.RightButton)mediaMenu.at(fileId,mapToItem(Overlay.overlay,mouse.x,mouse.y))
-                                        else mediaAction(fileId,false)
+                            GridLayout {
+                                visible:messageRow.album.length>0;columns:Math.min(messageRow.album.length,messages.width>670?3:2)
+                                columnSpacing:5;rowSpacing:5;Layout.fillWidth:true
+                                Repeater {model:messageRow.album
+                                    FileTile {
+                                        required property var modelData
+                                        required property int index
+                                        file:modelData;gallery:messageRow.album;place:index
+                                        Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+                                        Layout.preferredHeight:messageRow.album.length===1?238:150
                                     }
                                 }
                             }
-                            Action {
-                                visible:!messageRow.isMedia&&!!fileId;enabled:!movingFile;Layout.maximumWidth:messages.width-48
-                                text:"Скачать  ·  "+fileName+"  ·  "+(fileBytes/1048576).toFixed(2)+" МБ"
-                                onClicked:hub.getFile(fileId,fileName,fileBytes)
+                            Repeater {model:messageRow.items.filter(f=>!win.media(f))
+                                FileTile {required property var modelData;file:modelData;Layout.fillWidth:true;Layout.maximumWidth:480
+                                    Layout.preferredHeight:file.kind==="audio"?86:60}
                             }
                         }
                     }
                 }
                 RowLayout {
-                    visible:movingFile&&!voiceSpace
-                    LabelText {text:transferStatus;Layout.fillWidth:true}
-                    Action {text:"Отмена";onClicked:{pendingMedia="";hub.cancelFile()}}
+                    visible:drafts.length>0&&!voiceSpace;Layout.fillWidth:true;spacing:6;enabled:!sending
+                    Repeater {
+                        model:drafts.length
+                        Rectangle {
+                            id:card;required property int index
+                            readonly property var job:drafts[index]||({})
+                            readonly property bool picture:job.kind==="image"
+                            readonly property bool movie:job.kind==="video"
+                            Layout.preferredWidth:Math.min(116,(messages.width-24)/5);Layout.preferredHeight:100;radius:12
+                            color:Qt.alpha(job.kind==="audio"?positive:accent,.28)
+                            Cover {anchors.fill:parent;source:card.movie?attachmentFrames[card.job.id]||"":card.picture&&card.job.state!=="preparing"?card.job.url||"":""}
+                            Ring {anchors.centerIn:parent;kind:card.job.kind||"";filename:card.job.name||"";job:card.job
+                                visible:!card.picture||card.job.state!=="ready"}
+                            LabelText {anchors.bottom:parent.bottom;anchors.bottomMargin:7;x:5;width:parent.width-10;horizontalAlignment:Text.AlignHCenter
+                                visible:!card.movie&&!card.picture;text:card.job.name||"";font.pixelSize:11;elide:Text.ElideMiddle}
+                            Action {visible:card.picture;anchors.bottom:parent.bottom;width:parent.width;height:24;padding:1;enabled:card.job.state!=="preparing"
+                                text:card.job.original?"Оригинал":"Сжать  ✓";onClicked:hub.draftAction(card.job.id,"toggle")}
+                            ToolIcon {anchors.centerIn:parent;visible:card.job.state==="error";hint:card.job.error||"Повторить";glyph:"\uf130";onClicked:hub.draftAction(card.job.id,"retry")}
+                            ToolIcon {anchors.right:parent.right;glyph:"\uf659";hint:"Убрать";implicitWidth:26;implicitHeight:26;onClicked:hub.draftAction(card.job.id,"remove")}
+                        }
+                    }
+                    Item {Layout.fillWidth:true}
+                }
+                DropArea {
+                    parent:messages;anchors.fill:parent;z:30;enabled:!textLocked&&!sending
+                    onEntered:d=>{if(!d.hasUrls)d.accepted=false}
+                    onDropped:d=>{if(d.hasUrls){hub.attachUrls(d.urls);d.acceptProposedAction()}}
+                    Rectangle {visible:parent.containsDrag;anchors.fill:parent;radius:16;color:Qt.alpha(surface,.94);border.color:accent;border.width:2
+                        LabelText {anchors.centerIn:parent;text:"Отпустите файлы здесь · до 5 вложений";color:accent}}
                 }
                 ListView {
                     visible:count>0&&!voiceSpace;Layout.fillWidth:true;spacing:6;Layout.preferredHeight:Math.min(count,4)*48-6;clip:true
@@ -1600,11 +1641,11 @@ ApplicationWindow {
                 }
                 RowLayout {
                     visible:!voiceSpace;spacing:8
-                    ToolIcon {glyph:"\uf4b3";implicitHeight:46;size:26;reinforced:true;enabled:!movingFile&&!textLocked;hint:"Вложить файл до "+attachmentLimit+" МБ";onClicked:hub.sendFile()}
+                    ToolIcon {glyph:"\uf4b3";implicitHeight:46;size:26;reinforced:true;enabled:!sending&&!textLocked;hint:"Вложить файл до "+attachmentLimit+" МБ";onClicked:hub.sendFile()}
                     ScrollView {
                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:Math.max(46,Math.min(136,composer.contentHeight+24))
                         clip:true;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
-                        TextArea { id:composer;enabled:!textLocked;placeholderText:textLocked?"Отправка ограничена · "+restrictionText(restriction(me,"text")):"Сообщение"
+                        TextArea { id:composer;enabled:!textLocked&&!sending;placeholderText:textLocked?"Отправка ограничена · "+restrictionText(restriction(me,"text")):"Сообщение"
                         wrapMode:TextEdit.Wrap;selectByMouse:true;font.pixelSize:15
                         color:ink;selectionColor:win.brandColor;placeholderTextColor:dim
                         padding:12;leftPadding:14
@@ -1627,7 +1668,7 @@ ApplicationWindow {
                             }else if(event.key===Qt.Key_Escape&&replying){replying="";event.accepted=true}
                             else if(event.matches(StandardKey.Paste)){
                                 event.accepted=true
-                                if(!event.isAutoRepeat&&!hub.pasteAttachment())composer.paste()
+                                if(!event.isAutoRepeat&&!sending&&!hub.pasteAttachment())composer.paste()
                             }
                         }
                         readonly property string query:(/(?:^|\s)@([^\s@]*)$/.exec(text)||[])[1]??"!"
@@ -1646,14 +1687,16 @@ ApplicationWindow {
                         }
                         onActiveFocusChanged:if(!activeFocus)stopTyping()
                         function submit(){
-                            if(!text.trim()||textLocked)return
+                            if((!text.trim()&&!drafts.length)||!canPost)return
                             if(Array.from(text.trim()).length>2000){notice="В сообщении больше 2000 символов";return}
-                            stopTyping();hub.send({op:"chat",text:text,reply:replying});replying=""
+                            stopTyping()
+                            if(drafts.length){sending=true;hub.send({op:"chat",text:text,reply:replying,files:drafts.map(f=>f.key)});return}
+                            hub.send({op:"chat",text:text,reply:replying});replying=""
                             searching=false;clear();forceActiveFocus();scrollDown()
                         }
                         }
                     }
-                    ToolIcon {glyph:"\uf6b9";size:21;hint:"Отправить";enabled:!textLocked;active:true;implicitHeight:46;onClicked:composer.submit() }
+                    ToolIcon {glyph:"\uf6b9";size:21;hint:"Отправить";enabled:canPost;active:true;implicitHeight:46;onClicked:composer.submit() }
                 }
             }
         }
@@ -1814,47 +1857,67 @@ ApplicationWindow {
         }
     }
     Popup {
-        id:pasteDialog;anchors.centerIn:Overlay.overlay;modal:true;width:440;padding:20
-        property var names:[]
-        property string preview:""
-        onClosed:{hub.resolvePaste(false);names=[];preview="";composer.forceActiveFocus()}
-        background:Rectangle {radius:18;color:surface;border.color:line}
-        contentItem:ColumnLayout {
-            spacing:13
-            LabelText {text:"Вложение в общий чат";font.bold:true;font.pixelSize:20}
-            Image {source:pasteDialog.preview;visible:!!source.toString();Layout.alignment:Qt.AlignHCenter;fillMode:Image.PreserveAspectFit;Layout.maximumHeight:180;Layout.maximumWidth:260;Layout.preferredWidth:260}
-            ListView {
-                Layout.fillWidth:true;Layout.preferredHeight:Math.min(count,6)*28;clip:true;model:pasteDialog.names
-                ScrollBar.vertical:ScrollBar {}
-                delegate:LabelText {width:ListView.view.width-14;height:28;text:modelData;elide:Text.ElideMiddle}
+        id:viewer;parent:Overlay.overlay;modal:true;focus:true;padding:0;width:win.width;height:win.height
+        property var list:[]
+        property int pos:0
+        property real zoom:1
+        property bool full:false
+        property int prior
+        readonly property var file:list[pos]||({})
+        readonly property bool movie:file.kind==="video"
+        readonly property string src:transfers[file.file]?.url||""
+        function show(items,i){pos=i;list=items;zoom=1;open();galleryStage.forceActiveFocus()}
+        function step(d){pos=(pos+list.length+d)%list.length;zoom=1;galleryStage.forceActiveFocus()}
+        function expand(){if(!full){prior=win.visibility;win.showFullScreen()}else win.visibility=prior;full=!full}
+        onClosed:{player.stop();if(full)expand();list=[]}
+        background:Rectangle {color:Qt.alpha(Qt.darker(dark?surface:ink,2),.93)}
+        contentItem:FocusScope {
+            id:galleryStage;focus:true
+            Keys.priority:Keys.BeforeItem
+            Keys.onLeftPressed:viewer.step(-1)
+            Keys.onRightPressed:viewer.step(1)
+            Keys.onEscapePressed:viewer.close()
+            MouseArea {anchors.fill:parent;onClicked:viewer.close()}
+            Flickable {
+                id:pan;anchors.fill:parent;anchors.margins:viewer.full?0:60;clip:true
+                contentWidth:width*viewer.zoom;contentHeight:height*viewer.zoom
+                boundsBehavior:Flickable.StopAtBounds
+                Image {id:photo;visible:!viewer.movie;width:pan.contentWidth;height:pan.contentHeight
+                    source:visible?viewer.src:"";asynchronous:true;fillMode:Image.PreserveAspectFit;sourceSize:Qt.size(4096,4096)}
+                VideoOutput {id:movieView;visible:viewer.movie;width:pan.width;height:pan.height}
+                MouseArea {width:pan.contentWidth;height:pan.contentHeight
+                    onWheel:e=>{if(!viewer.movie)viewer.zoom=Math.max(1,Math.min(6,viewer.zoom+Math.sign(e.angleDelta.y)*.25))}
+                    onClicked:m=>{
+                        if(viewer.movie){
+                            const rect=movieView.contentRect
+                            if(m.x<rect.x||m.x>rect.x+rect.width||m.y<rect.y||m.y>rect.y+rect.height)viewer.close()
+                            else player.playing?player.pause():player.play()
+                        }else if(Math.abs(m.x-width/2)>photo.paintedWidth/2||Math.abs(m.y-height/2)>photo.paintedHeight/2)viewer.close()
+                    }
+                }
             }
+            LabelText {anchors.centerIn:parent;visible:!viewer.src;text:transfers[viewer.file.file]?.state==="removed"?"Р’Р»РѕР¶РµРЅРёРµ СѓРґР°Р»РµРЅРѕ":"Р—Р°РіСЂСѓР·РєР°вЂ¦";color:accent}
+            MediaPlayer {id:player;source:viewer.movie?(transfers[viewer.file.file]?.url||""):"";autoPlay:true;videoOutput:movieView
+                audioOutput:AudioOutput {id:soundtrack;volume:volumeSlider.value}
+                onErrorOccurred:if(viewer.visible&&viewer.movie){viewer.close();notice="РћС€РёР±РєР° РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёСЏ"}}
+            Action {anchors.right:parent.right;anchors.margins:10;anchors.top:parent.top;text:"Р—Р°РєСЂС‹С‚СЊ  Г—";onClicked:viewer.close()}
+            Action {visible:viewer.list.length>1;anchors.verticalCenter:parent.verticalCenter;text:"вЂ№";onClicked:viewer.step(-1)}
+            Action {visible:viewer.list.length>1;anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;text:"вЂє";onClicked:viewer.step(1)}
             RowLayout {
-                Action {text:"Отмена";onClicked:pasteDialog.close()}
-                Item {Layout.fillWidth:true}
-                Action {main:true;text:"Отправить"+(pasteDialog.names.length>1?" ("+pasteDialog.names.length+")":"")
-                    onClicked:{hub.resolvePaste(true);pasteDialog.close()}}
-            }
-        }
-    }
-    Popup {
-        id:viewer;property bool movie:false;modal:true;anchors.centerIn:Overlay.overlay;width:win.width-100;height:win.height-100;padding:14
-        background:Rectangle {color:surface;radius:18}
-        onClosed:{player.stop();player.source="";photoView.source=""}
-        contentItem:ColumnLayout {
-            Item {
-                Layout.fillWidth:true;Layout.fillHeight:true
-                Image {id:photoView;visible:!viewer.movie;anchors.fill:parent;fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize:Qt.size(2560,1440)}
-                VideoOutput {id:movieView;visible:viewer.movie;anchors.fill:parent}
-                MediaPlayer {id:player;onErrorOccurred:(error,description)=>{if(viewer.visible&&viewer.movie){viewer.close();notice="Не удалось воспроизвести видео"}};videoOutput:movieView;audioOutput:AudioOutput {volume:master.value/100}}
-            }
-            RowLayout {
-                Action {visible:viewer.movie;text:player.playing?"Пауза":"Воспроизвести";onClicked:player.playing?player.pause():player.play()}
+                anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottomMargin:9;width:viewer.movie?parent.width-64:implicitWidth
+                Action {visible:viewer.movie;text:player.playing?"РџР°СѓР·Р°":"РЎС‚Р°СЂС‚";onClicked:player.playing?player.pause():player.play()}
                 Level {visible:viewer.movie;Layout.fillWidth:true;to:Math.max(1,player.duration);value:player.position;onMoved:player.position=value}
-                Item {Layout.fillWidth:!viewer.movie}
-                Action {text:"Закрыть";onClicked:viewer.close()}
+                Action {visible:viewer.movie;text:soundtrack.muted?"Р’РєР». Р·РІСѓРє":"Р‘РµР· Р·РІСѓРєР°";onClicked:soundtrack.muted=!soundtrack.muted}
+                Level {id:volumeSlider;visible:viewer.movie;Layout.preferredWidth:110;from:0;to:1;value:master.value/100}
+                Action {visible:viewer.movie;text:player.playbackRate+"Г—";onClicked:player.playbackRate=player.playbackRate>=2?.5:player.playbackRate+.25}
+                Action {visible:viewer.movie;text:viewer.full?"РЎРІРµСЂРЅСѓС‚СЊ":"РќР° РІРµСЃСЊ СЌРєСЂР°РЅ";onClicked:viewer.expand()}
+                Action {visible:!viewer.movie;text:"в€’";onClicked:viewer.zoom=Math.max(1,viewer.zoom-.5)}
+                Action {visible:!viewer.movie;text:viewer.pos+1+" / "+viewer.list.length+"    "+Math.round(viewer.zoom*100)+"%";onClicked:viewer.zoom=1}
+                Action {visible:!viewer.movie;text:"+";onClicked:viewer.zoom=Math.min(6,viewer.zoom+.5)}
             }
         }
     }
+
     Popup {
         id:adminPanel
         width:win.width;height:win.height
@@ -2287,7 +2350,7 @@ ApplicationWindow {
                 id:settingsNav;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:176;spacing:7
                 LabelText {text:"Настройки";font.bold:true;font.pixelSize:22;Layout.bottomMargin:12}
                 Repeater {
-                    model:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Оформление","Кэш"].concat(admin?["Модерация"]:[]):["Звук","Горячие клавиши","Оверлей","Уведомления","Оформление"]
+                    model:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Оформление","Загрузки"].concat(admin?["Модерация"]:[]):["Звук","Горячие клавиши","Оверлей","Уведомления","Оформление"]
                     Action {text:modelData;Layout.fillWidth:true;main:soundDialog.tab===text;onClicked:soundDialog.tab=text}
                 }
                 Item {Layout.fillHeight:true}
@@ -2578,14 +2641,9 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
-                    visible:soundDialog.tab==="Кэш";spacing:12
-                    onVisibleChanged:if(visible)cacheSize=hub.cacheBytes(false)
-                    LabelText {text:"Изображения и видео · "+(cacheSize/1048576).toFixed(1)+" МБ из 2048 МБ"}
-                    Action {text:"Очистить кэш";enabled:!movingFile&&cacheSize>0;onClicked:{
-                        fetchIndex=-1;viewer.close()
-                        for(let i=0;i<historyModel.count;i++){historyModel.setProperty(i,"localUrl","");historyModel.setProperty(i,"poster","")}
-                        cacheSize=hub.cacheBytes(true)
-                    }}
+                    visible:soundDialog.tab==="Загрузки";spacing:12
+                    LabelText {text:"Вложения сохраняются в Загрузки / Remote Downloads"}
+                    Action {text:"Открыть папку";onClicked:hub.openDownloads()}
                 }
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop

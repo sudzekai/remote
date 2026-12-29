@@ -118,7 +118,7 @@
         <div id="transfer"></div>
         <form id="composer">
           <button type="button" id="attach" aria-label="Вложение"><i>&#xf4b3;</i></button>
-          <input hidden type="file" id="file" /><textarea
+          <input hidden type="file" multiple id="file" /><textarea
             rows="1"
             id="draft"
             maxlength="2000"
@@ -190,15 +190,7 @@
             /><button>Сохранить</button>
           </form>
         </details>
-        <label
-          >Кэш вложений<select id="limit">
-            <option value="0">Отключён</option>
-            <option value="50">50 МБ</option>
-            <option value="200">200 МБ</option>
-            <option value="500">500 МБ</option>
-          </select></label
-        >
-        <button id="clear">Очистить кэш вложений</button>
+        <button id="folder">Папка загрузок</button>
         <button class="install" hidden>Установить Remote</button
         ><button class="danger" id="logout">Выйти из аккаунта</button>
       </section>
@@ -208,7 +200,7 @@
         <span></span><button class="dismiss" aria-label="Закрыть"><i>&#xf659;</i></button>
       </header>
       <div></div>
-      <a download>Сохранить</a>
+      <footer></footer><a download>Сохранить</a>
     </dialog>
     <div id="info" role="status" hidden></div>
   </body>

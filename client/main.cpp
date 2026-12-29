@@ -49,6 +49,13 @@
 #include "loopback.h"
 using namespace Microsoft::WRL;
 
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QTemporaryFile>
+#include <QStandardPaths>
+#include <QThreadPool>
+#include <QUuid>
+#include <QPointer>
 class Bridge : public QObject {
     Q_OBJECT
     QSslSocket *socket=nullptr;
@@ -58,44 +65,9 @@ class Bridge : public QObject {
     bool upgraded=false,joined=false;
     QSettings settings{QCoreApplication::applicationDirPath()+"/Data/Remote.ini",QSettings::IniFormat};
     QSettings accounts{QCoreApplication::applicationDirPath()+"/Data/Accounts.ini",QSettings::IniFormat};
-    struct Attachment {QString name,path;QByteArray data;};
-    QList<Attachment> pendingFiles;
-    std::unique_ptr<QIODevice> upload;
-    static QByteArray thumbnail(QImageReader &reader){
-        reader.setAutoTransform(true);
-        auto sz=reader.size();
-        if(!sz.isValid()||qint64(sz.width())*sz.height()>60000000)return {};
-        reader.setScaledSize(sz.scaled(260,180,Qt::KeepAspectRatio));
-        auto img=reader.read();if(img.isNull())return {};
-        QByteArray thumb;QBuffer b(&thumb);b.open(QIODevice::WriteOnly);
-        img.save(&b,"JPEG",62);
-        return thumb.size()<=17000?thumb:QByteArray{};
-    }
-    void beginUpload(Attachment item){
-        if(!item.path.isEmpty())upload=std::make_unique<QFile>(item.path);
-        else{auto buffer=std::make_unique<QBuffer>();buffer->setData(item.data);upload=std::move(buffer);}
-        if(!upload->open(QIODevice::ReadOnly)||upload->size()<=0||upload->size()>1024LL*1024*1024){finishFile("Нужен непустой файл до 1 ГБ");return;}
-        total=upload->size();
-        QImageReader reader(upload.get());
-        auto thumb=thumbnail(reader);
-        if(!upload->seek(0)){finishFile("Ошибка чтения файла");return;}
-        emit fileStatus(true,"Отправка…");transferDeadline.start(35000);
-        send({{"op","putFile"},{"size",total},{"name",item.name},{"text",QString::fromLatin1(thumb.toBase64())}});
-    }
-    std::unique_ptr<QSaveFile> download;
-    qint64 total=0;
-    QString cacheId,cacheScope;
-    Posters posters{[this](QString id,QString jpg){emit posterReady(id,jpg);}};
-    void reportCached(const QString &id,const QUrl &url){
-        emit cached(id,url);
-        static const QRegularExpression videos("\\.(mp4|mov|mkv|avi|webm)\\z",QRegularExpression::CaseInsensitiveOption);
-        if(videos.match(url.toLocalFile()).hasMatch())posters.add(id,url);
-    }
-    std::unique_ptr<QTemporaryDir> mediaTemp;
-    bool savingMedia=false;
-    QDir mediaDir() const {return QDir(QCoreApplication::applicationDirPath()+"/Data/Cache");}
-    bool picking=false;
-    QTimer transferDeadline,keyPoll;
+#ifndef Q_MOC_RUN
+#include "transfers.inc"
+#endif
     int keys[3]={};bool held[3]={};
     void configureKeys(){
         for(int i=0;i<3;i++){
@@ -105,39 +77,6 @@ class Bridge : public QObject {
         audio.talk(sound("ptt",0)?keys[2]:0);
     }
     Tray &tray;
-    void finishFile(QString message){
-        transferDeadline.stop();upload.reset();pendingFiles.clear();download.reset();total=0;
-        cacheId.clear();savingMedia=false;emit fileStatus(false,message);
-    }
-    void filePart(QJsonObject obj){
-        const auto op=obj["op"].toString();
-        if(!total)return;
-        if(op=="fileError"){finishFile("Проверьте размер файла, квоту и доступность вложения");return;}
-        if(op=="fileDone"&&upload){
-            if(!pendingFiles.isEmpty())beginUpload(pendingFiles.takeFirst());
-            else finishFile("Отправлено");
-            return;
-        }
-        transferDeadline.start(35000);
-        if(op=="fileNext"&&upload){
-            auto chunk=upload->read(96*1024);
-            if(chunk.isEmpty()){cancelFile();return;}
-            emit fileStatus(true,QString("Отправка  %1 %").arg(upload->pos()*100/total));
-            QTimer::singleShot(27,socket,[this,chunk]{if(upload&&socket)socket->write("U"+chunk.toBase64()+'\n');});
-        }else if(op=="filePiece"&&download){
-            auto chunk=QByteArray::fromBase64(obj["data"].toString().toLatin1());
-            if(chunk.isEmpty()||chunk.size()>96*1024||download->pos()+chunk.size()>total||download->write(chunk)!=chunk.size()){cancelFile();return;}
-            if(obj["end"].toBool()){
-                auto url=QUrl::fromLocalFile(download->fileName());
-                if(download->pos()!=total||!download->commit()){finishFile("Ошибка сохранения");return;}
-                if(!cacheId.isEmpty()){
-                    auto id=cacheId;finishFile({});reportCached(id,url);
-                }else{const bool openAfter=!savingMedia;const bool temp=mediaTemp&&QFileInfo(url.toLocalFile()).absolutePath()==mediaTemp->path();finishFile(temp?QString():QStringLiteral("Файл сохранён"));if(openAfter)emit fileSaved(url);}return;
-            }
-            emit fileStatus(true,QString("Загрузка  %1 %").arg(download->pos()*100/total));
-            QTimer::singleShot(20,socket,[this]{if(download&&socket)socket->write("D\n");});
-        }
-    }
     QString pendingKey,currentKey,loginAddress,loginTls,loginName;
     QByteArray nextPassword;
     QString pick(bool save=false,QString initial={},bool theme=false){
@@ -239,7 +178,8 @@ class Bridge : public QObject {
             if(!line.startsWith('{'))continue;
             auto obj=QJsonDocument::fromJson(line).object();
             auto op=obj["op"].toString();
-            if(op.startsWith("file")){filePart(obj);continue;}
+            if(op=="welcome")fileToken=obj.take("fileToken").toString();
+            if(obj.contains("storage"))fileLimit=qint64(obj["storage"].toObject()["MaxMB"].toInt(100))<<20;
             if(op=="error"){closeRoom(obj["text"].toString());return;}
             deadline.start(45000);
             if(op=="serverInfo"){closeRoom("");emit eventData(obj.toVariantMap());return;}
@@ -358,8 +298,8 @@ public:
             }
         });
         keyPoll.start(20);
-        transferDeadline.setSingleShot(true);
-        connect(&transferDeadline,&QTimer::timeout,this,&Bridge::cancelFile);
+        preparation.setMaxThreadCount(2);
+        net.setAutoDeleteReplies(true);
         auto out=outputs.value(savedDevice(true)-1);
         audio.selectOutput(out);preview.selectOutput(out);
         for(auto a:{&audio,&preview}){
@@ -452,7 +392,7 @@ public:
     Q_INVOKABLE void save(QString s){settings.setValue("servers",s);settings.sync();}
     Q_INVOKABLE void closeRoom(QString why){
         recordVoice(false);keepAwake(false);previousMs=0;
-        posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();finishFile({});
+        posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();resetTransfers();
         nextPassword.clear();currentKey.clear();joined=false;rtc.stop();preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
         if(socket){auto s=socket;socket=nullptr;s->disconnect(this);s->abort();s->deleteLater();}
         heartbeat.stop();deadline.stop();input.clear();auth.clear();upgraded=false;
@@ -498,139 +438,82 @@ public:
         if(id==user&&rememberAccount)nextPassword=protect(password.toUtf8(),currentKey,true);
         send({{"op","password"},{"target",id},{"password",password},{"text",old}});
     }
-    Q_INVOKABLE void cancelFile(){if(total)send({{"op","cancelFile"}});finishFile("Передача прервана");}
+    Q_INVOKABLE void attachUrls(QVariantList urls){
+        for(const auto &item:urls){
+            if(drafts.size()>=5){emit note("Не более пяти вложений");break;}
+            auto path=item.toUrl().toLocalFile();
+            if(QFileInfo(path).isFile())attach(path);else emit note("Выберите локальный файл");
+        }
+    }
     Q_INVOKABLE void sendFile(){
-        if(total||!socket)return;
-        QPointer<QSslSocket> owner=socket;
-        picking=true;auto path=pick();picking=false;if(path.isEmpty()||!owner||socket!=owner)return;
-        beginUpload({QFileInfo(path).fileName(),path,{}});
+        auto token=fileToken;
+        std::vector<wchar_t> paths(65536);
+        OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=GetActiveWindow();
+        dialog.lpstrFile=paths.data();dialog.nMaxFile=65536;
+        dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_ALLOWMULTISELECT;
+        if(!GetOpenFileNameW(&dialog)||token!=fileToken)return;
+        auto first=QString::fromWCharArray(paths.data());
+        auto ptr=paths.data()+first.size()+1;
+        QVariantList list;
+        if(!*ptr)list.append(QUrl::fromLocalFile(first));
+        while(*ptr){
+            auto part=QString::fromWCharArray(ptr);ptr+=part.size()+1;
+            list.append(QUrl::fromLocalFile(QDir(first).filePath(part)));
+        }
+        attachUrls(list);
     }
     Q_INVOKABLE bool pasteAttachment(){
-        auto mime=QGuiApplication::clipboard()->mimeData();
-        if(!mime)return false;
-        QList<Attachment> files;
-        if(mime->hasUrls()){
-            for(const auto &url:mime->urls()){
-                if(!url.isLocalFile())continue;
-                QFileInfo f(url.toLocalFile());
-                if(!f.isFile()||!f.isReadable()||f.size()<=0||f.size()>1024LL*1024*1024){
-                    emit note("Выберите непустые файлы до 1 ГБ каждый");return true;
+        auto mime=QGuiApplication::clipboard()->mimeData();if(!mime)return false;
+        QVariantList list;
+        for(auto url:mime->urls())if(url.isLocalFile())list.append(url);
+        if(!list.isEmpty()){attachUrls(list);return true;}
+        if(!mime->hasImage())return false;
+        if(drafts.size()>=5){emit note("Не более пяти вложений");return true;}
+        attach(scratch.filePath("Remote-"+uuid()+".png"),QGuiApplication::clipboard()->image());return true;
+    }
+    Q_INVOKABLE void draftAction(QString id,QString action){
+        for(auto j:std::as_const(drafts))if(j->id==id){
+            stopJob(j,true);
+            if(action=="remove"){drafts.removeOne(j);stopJob(j,false);changed();}
+            else{if(action=="toggle")j->original=!j->original;prepare(j);}
+            pump(false);return;
+        }
+    }
+    Q_INVOKABLE void batchResult(bool ok){
+        if(ok){for(auto j:drafts)stopJob(j,false);drafts.clear();}
+        else for(auto j:drafts)j->state="error";
+        changed();
+    }
+    Q_INVOKABLE void fetchFile(QVariantMap f,QString action){
+        auto id=f["file"].toString();
+        if(fileToken.isEmpty()||!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch())return;
+        for(auto j:std::as_const(downloads))if(j->id==id){
+            if(action=="cancel"){
+                stopJob(j,false);j->state="cancelled";changed(j);pump(true);return;
+            }
+            if(j->state=="ready"&&existing(j)){
+                if(action=="open")QDesktopServices::openUrl(QUrl::fromLocalFile(j->path));
+                if(action=="save"){
+                    auto path=pick(true,j->name);
+                    if(!path.isEmpty())preparation.start([this,path,j]{
+                        if(!QFile::copy(j->path,path))QMetaObject::invokeMethod(this,[this]{emit note("Выберите свободное имя");});
+                    });
                 }
-                files.append(Attachment{f.fileName(),f.absoluteFilePath(),{}});
+                return;
             }
+            if((action=="auto"&&j->state!="ready")||action=="check"||j->state=="queued"||j->state=="active")return;
+            downloads.removeOne(j);break;
         }
-        if(files.isEmpty()&&!mime->hasImage())return false;
-        if(total||!pendingFiles.isEmpty()){emit note("Дождитесь окончания передачи");return true;}
-        if(files.isEmpty()){
-            auto image=QGuiApplication::clipboard()->image();
-            if(image.isNull()){emit note("Не удалось прочитать изображение");return true;}
-            QByteArray png;QBuffer buf(&png);buf.open(QIODevice::WriteOnly);
-            if(!image.save(&buf,"PNG")||png.size()>1024LL*1024*1024){emit note("Не удалось подготовить PNG до 1 ГБ");return true;}
-            files.append(Attachment{"Remote-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")+".png",{},png});
-        }
-        QStringList names;
-        for(const auto &item:files)names<<item.name;
-        QBuffer buf(&files.first().data);buf.open(QIODevice::ReadOnly);
-        QImageReader reader;
-        if(files.first().path.isEmpty())reader.setDevice(&buf);
-        else reader.setFileName(files.first().path);
-        auto thumb=thumbnail(reader);
-        pendingFiles=std::move(files);
-        emit confirmPaste(names,thumb.isEmpty()?QString():"data:image/jpeg;base64,"+QString::fromLatin1(thumb.toBase64()));
-        return true;
+        auto j=std::make_shared<Transfer>();j->id=id;j->down=true;j->kind=f["kind"].toString();
+        j->name=cleanName(f["filename"].toString());j->size=f["size"].toLongLong();
+        auto digest=f["digest"].toString();
+        if(QRegularExpression("^[a-f0-9]{64}$").match(digest).hasMatch())j->digest=digest;
+        downloads.append(j);
+        if(existing(j))downloaded(j);
+        else if(action=="check")downloads.removeOne(j);
+        else{changed(j);pump(true);}
     }
-    Q_INVOKABLE void resolvePaste(bool accepted){
-        if(total)return;
-        if(!accepted||!socket||!upgraded){pendingFiles.clear();return;}
-        if(!pendingFiles.isEmpty())beginUpload(pendingFiles.takeFirst());
-    }
-    Q_INVOKABLE qint64 cacheBytes(bool erase){
-        if(erase)posters.clear();
-        auto dir=mediaDir();qint64 bytes=0;
-        if(!dir.exists()||QFileInfo(dir.path()).isSymLink()||QFileInfo(dir.path()).isJunction())return 0;
-        static const QRegularExpression names("^[0-9a-f]{64}[.](png|jpg|jpeg|gif|bmp|webp|mp4|mov|mkv|avi|webm)$");
-        for(const auto &f:dir.entryInfoList(QDir::Files|QDir::NoSymLinks)){
-            if(!names.match(f.fileName()).hasMatch())continue;
-            if(!erase||!dir.remove(f.fileName()))bytes+=f.size();
-        }
-        return bytes;
-    }
-    QString cachePath(const QString &id,const QString &ext)const{
-        auto key=QCryptographicHash::hash((cacheScope+"/"+id).toUtf8(),QCryptographicHash::Sha256).toHex();
-        return mediaDir().filePath(QString::fromLatin1(key)+"."+ext);
-    }
-    static bool copyOriginal(const QString &from,const QString &to){
-        if(QFileInfo(from)==QFileInfo(to))return true;
-        QFile in(from);QSaveFile out(to);
-        if(!in.open(QIODevice::ReadOnly)||!out.open(QIODevice::WriteOnly))return false;
-        while(!in.atEnd()){
-            auto block=in.read(256*1024);
-            if(block.isEmpty()||out.write(block)!=block.size())return false;
-        }
-        return in.error()==QFileDevice::NoError&&out.commit();
-    }
-    Q_INVOKABLE bool mediaAction(QString id,QString name,qint64 size,bool save){
-        static const QRegularExpression ids("\\A[a-f0-9]{32}\\z"),formats("\\A(png|jpg|jpeg|gif|bmp|webp|mp4|mov|mkv|avi|webm)\\z");
-        const auto ext=QFileInfo(name).suffix().toLower();
-        if(!socket||cacheScope.isEmpty()||!ids.match(id).hasMatch()||!formats.match(ext).hasMatch()||size<=0||size>(1LL<<30))return true;
-        if(picking)return false;
-        const auto source=cachePath(id,ext);
-        const QFileInfo f(source),dir(mediaDir().path());
-        const bool stored=!dir.isSymLink()&&!dir.isJunction()&&!f.isSymLink()&&f.isFile()&&f.size()==size;
-        if(!stored&&(total||!pendingFiles.isEmpty()))return false;
-        QString path;
-        if(save){
-            QPointer<QSslSocket> owner=socket;
-            name.replace(QRegularExpression("[\\\\/:*?\"<>|\\x00-\\x1f]"),"_");
-            picking=true;path=pick(true,name);picking=false;
-            if(path.isEmpty()||!owner||socket!=owner)return true;
-            if(stored){
-                emit note(copyOriginal(source,path)?"Файл сохранён":"Ошибка сохранения");
-                return true;
-            }
-        }else if(stored){
-            emit fileSaved(QUrl::fromLocalFile(source));return true;
-        }else{
-            mediaTemp=std::make_unique<QTemporaryDir>();
-            if(!mediaTemp->isValid()){emit note("Не удалось создать временную папку");return true;}
-            path=mediaTemp->filePath(id+"."+ext);
-        }
-        savingMedia=save;
-        receiveFile(id,size,path);
-        return true;
-    }
-    Q_INVOKABLE bool prefetch(QString id,QString name,qint64 size){
-        if(total||picking||!pendingFiles.isEmpty()||!socket||cacheScope.isEmpty())return false;
-        static const QRegularExpression ids("^[a-f0-9]{32}$"),formats("^(png|jpg|jpeg|gif|bmp|webp|mp4|mov|mkv|avi|webm)$");
-        auto ext=QFileInfo(name).suffix().toLower();
-        if(!ids.match(id).hasMatch()||!formats.match(ext).hasMatch()||size<=0||size>(1LL<<30))return true;
-        auto dir=mediaDir();
-        if(!dir.mkpath(".")||QFileInfo(dir.path()).isSymLink()||QFileInfo(dir.path()).isJunction())return true;
-        auto path=cachePath(id,ext);
-        QFileInfo f(path);
-        if(f.isSymLink())return true;
-        if(f.isFile()&&f.size()==size){reportCached(id,QUrl::fromLocalFile(path));return true;}
-        if(cacheBytes(false)+size>(2LL<<30)||QStorageInfo(dir.path()).bytesAvailable()<size+(256LL<<20))return true;
-        download=std::make_unique<QSaveFile>(path);
-        if(!download->open(QIODevice::WriteOnly)){download.reset();return true;}
-        total=size;cacheId=id;transferDeadline.start(35000);
-        emit fileStatus(true,"Предзагрузка медиа…");
-        send({{"op","getFile"},{"target",id}});
-        return true;
-    }
-    Q_INVOKABLE void getFile(QString id,QString name,qint64 size){
-        if(total||!socket||size<=0||size>1024LL*1024*1024)return;
-        QPointer<QSslSocket> owner=socket;
-        name.replace(QRegularExpression("[\\\\/:*?\"<>|\\x00-\\x1f]"),"_");
-        picking=true;auto path=pick(true,name);picking=false;if(path.isEmpty()||!owner||owner!=socket)return;
-        receiveFile(id,size,path);
-    }
-    void receiveFile(const QString &id,qint64 size,const QString &path){
-        download=std::make_unique<QSaveFile>(path);
-        if(!download->open(QIODevice::WriteOnly)){finishFile("Не удалось открыть файл");return;}
-        total=size;emit fileStatus(true,"Загрузка…");transferDeadline.start(35000);
-        send({{"op","getFile"},{"target",id}});
-    }
+    Q_INVOKABLE void openDownloads(){QDir().mkpath(destination());QDesktopServices::openUrl(QUrl::fromLocalFile(destination()));}
     Q_INVOKABLE void messageSound(bool mention){
         if(joined){audio.messageCue(mention);return;}
         if(sound("headphonesMuted",0)||!sound("master",100)||endAlert.isActive())return;
@@ -880,13 +763,11 @@ signals:
     void devicesChanged(bool output,bool ok);
     void screenLevelChanged(QString id,int value);
     void shortcut(int index,bool down);
-    void confirmPaste(QStringList names,QString preview);
+    void draftsChanged(QVariantList items);
+    void downloadChanged(QString id,QVariantMap item);
     void latency(int ms);
     void snapshot(QString key,QString image,QString blur);
-    void cached(QString id,QUrl url);
     void posterReady(QString id,QString jpeg);
-    void fileStatus(bool busy,QString text);
-    void fileSaved(QUrl url);
     void eventData(QVariantMap data);
     void offline(QString why);
     void note(QString text);

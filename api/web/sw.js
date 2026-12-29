@@ -1,8 +1,9 @@
-const cache = 'remote-shell-2.8.1-audio'
+const cache = 'remote-shell-2.9.0'
 const files = [
   './',
   'web.css',
   'app.js',
+  'attachments.js',
   'voice.js',
   'mic.js',
   'gate.js',

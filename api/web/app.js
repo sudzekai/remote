@@ -1,3 +1,4 @@
+import { attachments } from './attachments.js'
 import * as cache from './cache.js'
 import { voice } from './voice.js'
 const $ = (id) => document.getElementById(id)
@@ -16,8 +17,6 @@ let state = null,
   online = false,
   register = false,
   reply,
-  upload,
-  download,
   retry,
   saveTimer,
   infoTimer,
@@ -72,6 +71,7 @@ function send(op, data = {}) {
   return true
 }
 const audio = voice(send, info)
+const files = attachments(info, send, clearDraft)
 function connected(value) {
   online = value
   status.hidden = value
@@ -127,6 +127,7 @@ sessions.onmessage = () => {
   $('submit').disabled = true
 }
 function disconnect() {
+  files.reset()
   clearTimeout(retry)
   clearTimeout(saveTimer)
   audio.leave()
@@ -220,6 +221,7 @@ function connect() {
     if (m.op === 'welcome') {
       welcomed = true
       connected(true)
+      files.configure(m.storage)
       state = {
         me: m.id,
         serverId: m.serverId,
@@ -236,8 +238,7 @@ function connect() {
   ws.onclose = (ev) => {
     ws = null
     audio.leave()
-    upload = download = null
-    $('transfer').textContent = ''
+    files.reset()
     if (!state) {
       $('error').textContent = 'Не удалось открыть сессию'
       return
@@ -357,7 +358,11 @@ function members() {
   $('self').replaceChildren(avatar(self, online), el('span', '', self.name), el('i', '', '\uf3e2'))
 }
 function quote(m) {
-  const b = el('button', 'quote', m.name + ' · ' + (m.text || m.filename || '').slice(0, 68))
+  const b = el(
+    'button',
+    'quote',
+    m.name + ' · ' + (m.text || m.attachments?.[0]?.filename || m.filename || '').slice(0, 68),
+  )
   b.onclick = () => document.getElementById('msg-' + m.mid)?.scrollIntoView({ block: 'center' })
   return b
 }
@@ -376,7 +381,7 @@ function message(m) {
     $('reply').hidden = false
     $('reply').replaceChildren(
       el('i', '', '\uf659'),
-      m.name + ' · ' + (m.text || m.filename).slice(0, 65),
+      m.name + ' · ' + (m.text || m.attachments?.[0]?.filename || m.filename || '').slice(0, 65),
     )
     draft.focus()
   }
@@ -422,17 +427,7 @@ function message(m) {
     }
     body.append(text)
   }
-  if (m.file) {
-    const a = el('button', '', m.filename + ' · ' + Math.max(1, Math.round(m.size / 1024)) + ' КБ')
-    if (m.thumb) {
-      const img = el('img', 'thumb')
-      img.src = 'data:image/jpeg;base64,' + m.thumb
-      a.style.flexDirection = 'column'
-      a.prepend(img)
-    }
-    a.onclick = () => attachment(m)
-    body.append(a)
-  }
+  files.render(m, body)
   node.append(avatar(p), body)
   return node
 }
@@ -442,7 +437,10 @@ function bottom() {
 function history() {
   const query = $('search').value.trim().toLowerCase()
   const items = state.history.filter((m) =>
-    [m.text, m.filename, m.name, m.id].join(' ').toLowerCase().includes(query),
+    [m.text, m.filename, m.name, m.id, ...(m.attachments || []).map((f) => f.filename)]
+      .join(' ')
+      .toLowerCase()
+      .includes(query),
   )
   feed.replaceChildren(...items.map(message))
   if (!items.length)
@@ -455,7 +453,9 @@ $('reply').onclick = () => {
 }
 $('composer').onsubmit = (e) => {
   e.preventDefault()
-  if (!draft.value.trim() || !send('chat', { text: draft.value, reply })) return
+  files.submit(draft.value, reply)
+}
+function clearDraft() {
   draft.value = ''
   draft.oninput()
   $('reply').click()
@@ -504,16 +504,6 @@ setInterval(() => {
     ? writers[0] + (writers.length > 1 ? ' и ещё ' + (writers.length - 1) + ' печатают…' : ' печатает…')
     : ''
 }, 400)
-const limit = $('limit')
-limit.value = localStorage.limit || '200'
-limit.onchange = () => {
-  localStorage.limit = limit.value
-  cache.trim(+limit.value)
-}
-$('clear').onclick = async () => {
-  await cache.clean()
-  info('Кэш вложений очищен')
-}
 $('self').onclick = () => settings(false)
 $('sound').onclick = () => settings(true)
 function settings(sound) {
@@ -550,90 +540,6 @@ $('avatar').onchange = async (e) => {
   e.target.value = ''
 }
 $('attach').onclick = () => $('file').click()
-$('file').onchange = (e) => {
-  attach(e.target.files[0])
-  e.target.value = ''
-}
-draft.onpaste = (e) => {
-  if (e.clipboardData.files.length) {
-    e.preventDefault()
-    attach(e.clipboardData.files[0])
-  }
-}
-async function attach(file) {
-  if (!file || !online) return
-  if (download || upload) return info('Дождитесь окончания передачи')
-  if (!file.size) return info('Файл пуст')
-  if (!confirm('Отправить «' + file.name + '»?')) return
-  upload = { file, pos: 0 }
-  const text = file.type.startsWith('image/') ? await jpg(file, 220, 0.6).catch(() => '') : ''
-  send('putFile', { size: file.size, name: file.name, text: text.length < 24000 ? text : '' })
-}
-async function next() {
-  const u = upload
-  if (!u) return
-  const data = new Uint8Array(await u.file.slice(u.pos, u.pos + 98304).arrayBuffer())
-  if (u !== upload) return
-  let raw = ''
-  for (let i = 0; i < data.length; i += 8192) raw += String.fromCharCode(...data.subarray(i, i + 8192))
-  u.pos += data.length
-  ws.send('U' + btoa(raw))
-  $('transfer').textContent = 'Отправка · ' + Math.round((100 * u.pos) / u.file.size) + '%'
-}
-const view = $('viewer')
-function show(m, blob) {
-  const ext = m.filename.split('.').pop().toLowerCase()
-  const img = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif'].includes(ext),
-    video = ['mp4', 'webm', 'mov'].includes(ext)
-  const url = URL.createObjectURL(blob)
-  const a = view.querySelector('a')
-  a.download = m.filename
-  a.href = url
-  view.querySelector('span').textContent = m.filename
-  const box = view.querySelector('div')
-  if (img || video) {
-    const media = el(img ? 'img' : 'video')
-    media.src = url
-    media.controls = true
-    media.playsInline = true
-    box.append(media)
-  }
-  view.onclose = () => {
-    box.replaceChildren()
-    URL.revokeObjectURL(url)
-  }
-  view.showModal()
-}
-const fileKey = (m) => state.serverId + '-' + state.me + '-' + m.file
-async function attachment(m) {
-  if (download || upload) return info('Дождитесь окончания передачи')
-  const blob = await cache.read(fileKey(m)).catch(() => null)
-  if (blob) return show(m, blob)
-  if (!online) return info('Файл ещё не сохранён на устройстве')
-  download = { m, chunks: [], size: 0 }
-  send('getFile', { target: m.file })
-}
-function piece(m) {
-  if (!download) return
-  const data = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))
-  download.chunks.push(data)
-  download.size += data.length
-  $('transfer').textContent = 'Загрузка · ' + Math.round((100 * download.size) / download.m.size) + '%'
-  if (!m.end) {
-    setTimeout(() => {
-      if (download && ws?.readyState === 1) ws.send('D')
-    }, 10)
-    return
-  }
-  const { m: file, chunks } = download
-  download = null
-  $('transfer').textContent = ''
-  const blob = new Blob(chunks)
-  if (blob.size !== file.size) return info('Не удалось получить весь файл')
-  cache.put(fileKey(file), blob, +limit.value).catch(() => info('Файл не поместился в кэш'))
-  show(file, blob)
-}
-let repaint
 function event(m) {
   switch (m.op) {
     case 'rtc':
@@ -688,29 +594,14 @@ function event(m) {
     case 'typing':
       typing[m.id] = m.value ? Date.now() + 4000 : 0
       return
-    case 'fileNext':
-      setTimeout(
-        () =>
-          next().catch(() => {
-            upload = null
-            send('cancelFile')
-            info('Не удалось отправить файл')
-          }),
-        10,
-      )
+    case 'batch':
+      files.result(m.ok)
       return
-    case 'filePiece':
-      piece(m)
-      return
-    case 'fileDone':
-      upload = null
-      $('transfer').textContent = ''
-      return
-    case 'fileError':
-      upload = download = null
-      $('transfer').textContent = ''
-      info('Передача отменена. Проверьте размер файла и права')
-      return
+    case 'reloadChat':
+      state.history = m.history || []
+      files.configure(m.storage)
+      history()
+      break
     case 'idle':
       audio.leave()
       return

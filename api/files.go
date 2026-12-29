@@ -138,11 +138,13 @@ func (p *peer) chunk(b []byte) {
 	p.send(wire(M{"op": "fileDone"}))
 }
 func (s *space) eraseFile(m M) {
-	if id, ok := m["file"].(string); ok && len(id) == 32 && filepath.IsLocal(id) {
-		os.Remove(filepath.Join(s.root+"files", id))
+	for _, m := range entries(m) {
+		if id, ok := m["file"].(string); ok && len(id) == 32 && filepath.IsLocal(id) {
+			os.Remove(filepath.Join(s.root+"files", id))
+		}
 	}
 }
-func (p *peer) post(m M) {
+func (p *peer) post(m M) bool {
 	s := p.space
 
 	m["mid"] = newID()
@@ -154,13 +156,16 @@ func (p *peer) post(m M) {
 	}
 	if s.appendMessage(m) != nil {
 		s.db.History = before
-		s.eraseFile(m)
+		if m["attachments"] == nil {
+			s.eraseFile(m)
+		}
 		events.record("error", s.id, p.id, "chat", "ошибка записи")
 		log.Print("message storage failure")
-		return
+		return false
 	}
 	if len(before) >= s.limits().Depth {
 		s.eraseFile(before[0])
 	}
 	s.broadcast(wire(m))
+	return true
 }

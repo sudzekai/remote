@@ -168,6 +168,7 @@ func (p *peer) setLimit(q request) {
 		case "screen":
 			other.screen = false
 		case "text":
+			other.discardExpired(time.Time{})
 			if other.transfer.upload {
 				other.fileError()
 			}
@@ -178,13 +179,15 @@ func (p *peer) setLimit(q request) {
 	p.presence()
 }
 func (s *space) discardFile(m M) {
-	if id, ok := m["file"].(string); ok && id != "" {
-		for _, other := range s.online {
-			if other.transfer.id == id {
-				other.fileError()
+	for _, m := range entries(m) {
+		if id, ok := m["file"].(string); ok && id != "" {
+			for _, other := range s.online {
+				if other.transfer.id == id {
+					other.fileError()
+				}
 			}
+			s.eraseFile(m)
 		}
-		s.eraseFile(m)
 	}
 
 }

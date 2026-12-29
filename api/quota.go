@@ -24,8 +24,8 @@ func number(v any) int64 { n, _ := strconv.ParseInt(fmt.Sprint(v), 10, 64); retu
 func (s *space) used() int64 {
 	var total int64
 	for _, m := range s.db.History {
-		if m["file"] != nil {
-			total += number(m["size"])
+		for _, f := range entries(m) {
+			total += number(f["size"])
 		}
 	}
 	return total
@@ -35,24 +35,36 @@ func (s *space) fits(n int64, except *peer) bool {
 	if n > int64(l.MaxMB)<<20 {
 		return false
 	}
+	return n+s.reserved(except)+s.used() <= int64(l.QuotaMB)<<20
+}
+func (s *space) reserved(except *peer) int64 {
+	var n int64
 	for _, p := range s.online {
+		for _, d := range p.drafts {
+			n += number(d.meta["size"])
+		}
 		if p != except && p.transfer.upload {
 			n += p.transfer.size
 		}
 	}
-	return n+s.used() <= int64(l.QuotaMB)<<20
+	return n
 }
 func (s *space) inventory() M {
 	files := []M{}
 	for _, m := range s.db.History {
-		if m["file"] == nil {
-			continue
+		for _, a := range entries(m) {
+			if a["file"] == nil {
+				continue
+			}
+			f := M{}
+			for _, k := range []string{"name", "id", "file", "filename", "size", "time", "digest"} {
+				f[k] = a[k]
+				if k == "name" || k == "id" || k == "time" {
+					f[k] = m[k]
+				}
+			}
+			files = append(files, f)
 		}
-		f := M{}
-		for _, k := range []string{"name", "id", "file", "filename", "size", "time", "digest"} {
-			f[k] = m[k]
-		}
-		files = append(files, f)
 	}
 	return M{"limits": s.limits(), "used": s.used(), "files": files}
 }
@@ -71,6 +83,24 @@ func (s *space) clean(l storageLimits, ids []string, now time.Time) string {
 	}
 	cutoff := now.Add(-time.Hour * 24 * time.Duration(l.Days)).UnixMilli()
 	for i, m := range next {
+		if m["attachments"] != nil {
+			stamp := number(m["time"])
+			list := append([]M{}, entries(m)...)
+			changed := false
+			for j, a := range list {
+				if id, _ := a["file"].(string); id != "" && (selected[id] || stamp > 0 && stamp <= cutoff) {
+					remove = append(remove, a)
+					list[j] = M{"removed": true, "kind": a["kind"]}
+					changed = true
+				}
+			}
+			if changed {
+				x := maps.Clone(m)
+				x["attachments"] = list
+				next[i] = x
+			}
+			continue
+		}
 		id, _ := m["file"].(string)
 		if id == "" {
 			continue
@@ -118,6 +148,9 @@ func (h *catalog) expire() {
 		h.mu.RLock()
 		for _, s := range h.rooms {
 			s.mu.Lock()
+			for _, p := range s.online {
+				p.discardExpired(time.Now())
+			}
 			s.clean(s.limits(), nil, time.Now())
 			s.mu.Unlock()
 		}
@@ -128,6 +161,14 @@ func (h *catalog) expire() {
 
 // Fill digests once for legacy attachments, before accepting connections.
 func (s *space) indexFiles() {
+	if files, e := os.ReadDir(s.root + "files"); e == nil {
+		for _, f := range files {
+			n := f.Name()
+			if len(n) == 37 && n[32:] == ".part" && fileKey.MatchString(n[:32]) {
+				os.Remove(s.root + "files/" + n)
+			}
+		}
+	}
 	changed := false
 	for _, m := range s.db.History {
 		id, _ := m["file"].(string)

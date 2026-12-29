@@ -54,6 +54,8 @@ type request struct {
 	Value                                   bool
 }
 type peer struct {
+	drafts                    map[string]*stagedFile
+	transfers                 int
 	live, once                map[string]bool
 	browser                   bool
 	sendScreen, sendCam, deaf bool
@@ -359,7 +361,11 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 			}
 		}
 	}()
-	p.send(wire(M{"op": "welcome", "serverId": s.id, "id": p.id, "admin": s.isAdmin(p.id), "creator": p.id == *admin, "storage": s.limits(), "history": s.db.History, "name": s.db.Name}))
+	token := p.fileToken()
+	if token != "" {
+		defer fileSessions.Delete(token)
+	}
+	p.send(wire(M{"op": "welcome", "fileToken": token, "serverId": s.id, "id": p.id, "admin": s.isAdmin(p.id), "creator": p.id == *admin, "storage": s.limits(), "history": s.db.History, "name": s.db.Name}))
 	p.send(s.brandEvent())
 	s.presence()
 	for id := range s.db.Users {
@@ -384,6 +390,7 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 		}
 		p.stopMedia()
 		p.transfer.clear()
+		p.discardExpired(time.Time{})
 		close(p.out)
 	}()
 	window := time.Now()
@@ -524,11 +531,11 @@ func (p *peer) handle(b []byte) {
 		p.activeAt = time.Now()
 		p.camera = q.Value && p.voice && !p.restricted("camera")
 	case "chat":
-		if p.restricted("text") {
-			return
-		}
 		t := strings.TrimSpace(q.Text)
-		if len(t) == 0 || len([]rune(t)) > 2000 {
+		if p.restricted("text") || (len(t) == 0 && len(q.Files) == 0) || len([]rune(t)) > 2000 {
+			if len(q.Files) > 0 {
+				p.send(wire(M{"op": "batch", "ok": false}))
+			}
 			return
 		}
 		m := M{"op": "chat", "name": s.db.Users[p.id].Name, "id": p.id, "text": t, "time": time.Now().UnixMilli()}
@@ -542,7 +549,11 @@ func (p *peer) handle(b []byte) {
 			}
 		}
 		p.activeAt = time.Now()
-		p.post(m)
+		if len(q.Files) > 0 {
+			p.send(wire(M{"op": "batch", "ok": p.publishFiles(m, q.Files)}))
+		} else {
+			p.post(m)
+		}
 		return
 	default:
 		if !s.isAdmin(p.id) {
