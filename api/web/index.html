@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#16161a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Remote</title>
+    <link rel="icon" href="remote.svg" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="web.css" />
+    <script defer src="vendor/markdown-it.min.js"></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <section id="gate">
+      <header>
+        <a class="brand" href="/"><img src="remote.svg" alt="" />Remote</a
+        ><button class="install" hidden>Установить</button>
+      </header>
+      <main>
+        <div class="art">
+          <div class="rings"></div>
+          <div id="wave"></div>
+          <img src="remote.svg" alt="" />
+        </div>
+        <form id="auth" method="post" action="session">
+          <h1>Вход в Remote</h1>
+          <p class="muted">Используйте аккаунт своего сервера</p>
+          <label
+            >Сервер<input
+              name="server"
+              placeholder="По умолчанию"
+              maxlength="64"
+              autocomplete="organization"
+          /></label>
+          <label
+            >Логин<input
+              name="login"
+              required
+              minlength="3"
+              maxlength="32"
+              autocomplete="username"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="Ваш логин"
+          /></label>
+          <label class="registration" hidden
+            >Никнейм<input name="name" maxlength="32" placeholder="Как вас называть?"
+          /></label>
+          <label
+            >Пароль<input
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+              minlength="8"
+              maxlength="72"
+              placeholder="Не менее 8 символов"
+          /></label>
+          <label class="registration" hidden
+            >Код приглашения<input name="code" placeholder="Если требуется" maxlength="100"
+          /></label>
+          <div id="error" role="alert"></div>
+          <button class="primary" id="submit">Войти</button>
+          <button type="button" class="link" id="switch">Создать аккаунт</button>
+        </form>
+      </main>
+    </section>
+    <div id="room" hidden>
+      <aside id="left">
+        <header>
+          <span class="brand"><img src="remote.svg" alt="" />Remote</span
+          ><button class="mobile close">×</button>
+        </header>
+        <h2 id="server"></h2>
+        <button class="channel close"><i>&#xf24b;</i>Общий чат</button>
+        <h3>Голосовой канал</h3>
+        <div id="speakers"></div>
+        <div class="bottom">
+          <button id="join" class="primary">Подключиться</button>
+          <button id="self" class="person"></button>
+        </div>
+      </aside>
+      <main id="chat">
+        <header>
+          <button class="mobile" id="menu" aria-label="Меню"><i>&#xf479;</i></button
+          ><strong>Общий чат</strong>
+          <button id="find" aria-label="Поиск"><i>&#xf52a;</i></button>
+          <button id="members" class="narrow" aria-label="Участники"><i>&#xf4d0;</i></button>
+          <button id="call" class="mobile" aria-label="Голосовой канал"><i>&#xf5c1;</i></button>
+        </header>
+        <input hidden id="search" placeholder="Поиск по тексту и имени" type="search" />
+        <div id="status" hidden></div>
+        <div id="cameras" hidden></div>
+        <div id="feed" tabindex="0"></div>
+        <div id="voice" hidden>
+          <button id="mic" aria-label="Микрофон"><i>&#xf48d;</i></button>
+          <button id="deaf" aria-label="Наушники"><i>&#xf413;</i></button>
+          <button id="noise" aria-label="Шумоподавление RNNoise">RNNoise</button>
+          <button id="camera" aria-label="Камера"><i>&#xf21c;</i></button>
+          <button id="leave" aria-label="Выйти из голосового канала"><i>&#xf5bf;</i></button>
+        </div>
+        <div id="typing"></div>
+        <div id="suggest" hidden></div>
+        <button id="reply" hidden></button>
+        <div id="transfer"></div>
+        <form id="composer">
+          <button type="button" id="attach" aria-label="Вложение"><i>&#xf4b3;</i></button>
+          <input hidden type="file" id="file" /><textarea
+            rows="1"
+            id="draft"
+            maxlength="2000"
+            placeholder="Сообщение"
+            aria-label="Сообщение"
+          ></textarea>
+          <button id="send" class="primary" aria-label="Отправить"><i>&#xf148;</i></button>
+        </form>
+      </main>
+      <aside id="right">
+        <header>Участники<button class="narrow close">×</button></header>
+        <div id="users"></div>
+      </aside>
+      <div id="shade" hidden></div>
+    </div>
+    <dialog id="settings">
+      <header>Настройки<button class="dismiss">×</button></header>
+      <label>Никнейм<input id="nickname" minlength="2" maxlength="32" /></label
+      ><button id="rename">Изменить имя</button> <label>Цвет имени</label>
+      <div id="palette"></div>
+      <label>Аватар<input id="avatar" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+      <details>
+        <summary>Изменить пароль</summary>
+        <form id="credentials">
+          <input
+            required
+            type="password"
+            autocomplete="current-password"
+            placeholder="Текущий пароль"
+          /><input
+            required
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            placeholder="Новый пароль"
+          /><button>Сохранить</button>
+        </form>
+      </details>
+      <label>Микрофон<select id="devices"></select></label>
+      <label>Громкость микрофона<input id="gain" type="range" min="0" max="200" /></label>
+      <label class="check"><input type="checkbox" id="rn" />Шумоподавление RNNoise</label>
+      <label
+        >Кэш вложений<select id="limit">
+          <option value="0">Отключён</option>
+          <option value="50">50 МБ</option>
+          <option value="200">200 МБ</option>
+          <option value="500">500 МБ</option>
+        </select></label
+      >
+      <button id="clear">Очистить кэш вложений</button>
+      <button class="install" hidden>Установить Remote</button
+      ><button class="danger" id="logout">Выйти из аккаунта</button>
+    </dialog>
+    <dialog id="viewer">
+      <header><span></span><button class="dismiss">×</button></header>
+      <div></div>
+      <a download>Сохранить</a>
+    </dialog>
+    <div id="info" role="status" hidden></div>
+  </body>
+</html>

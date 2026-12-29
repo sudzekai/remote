@@ -42,6 +42,7 @@ func (s *Source) request(key bool, loss uint8) {
 }
 
 type Session struct {
+	Browser   bool
 	api       *w.API
 	Sources   map[byte]*Source
 	outbound  atomic.Pointer[map[*Source]bool]
@@ -88,10 +89,18 @@ func (s *Session) Answer(sdp string) {
 	}
 }
 func (s *Session) forward(t *w.TrackRemote, _ *w.RTPReceiver) {
-	if len(t.ID()) != 1 {
-		return
+	var k byte
+	if s.Browser {
+		k = 'A'
+		if t.Kind() == w.RTPCodecTypeVideo {
+			k = 'C'
+		}
+	} else {
+		if len(t.ID()) != 1 {
+			return
+		}
+		k = t.ID()[0]
 	}
-	k := t.ID()[0]
 	src := s.Sources[k]
 	if src == nil || !strings.EqualFold(t.Codec().MimeType, codec(k).MimeType) || !src.reading.CompareAndSwap(false, true) {
 		return
@@ -144,7 +153,7 @@ func (s *Session) Run(offer string) {
 	}
 }
 func (s *Session) run(offer string) error {
-	if strings.Count(offer, "\nm=") != 4 {
+	if n := strings.Count(offer, "\nm="); (!s.Browser && n != 4) || (s.Browser && (n < 1 || n > 2 || strings.Count(offer, "\nm=audio ") != 1 || strings.Contains(offer, "m=application"))) {
 		return errors.New("invalid uplink")
 	}
 	pc, err := s.api.NewPeerConnection(w.Configuration{})

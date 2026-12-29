@@ -55,6 +55,7 @@ type request struct {
 }
 type peer struct {
 	live, once                map[string]bool
+	browser                   bool
 	sendScreen, sendCam, deaf bool
 	media                     *rtc.Session
 	mediaID                   string
@@ -135,6 +136,7 @@ func main() {
 		json.NewEncoder(w).Encode(M{"service": "Remote", "release": release, "version": 2})
 	})
 	mux.HandleFunc("/room", h.room)
+	h.webRoutes(mux)
 	log.Fatal((&http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}).ListenAndServe())
 }
 func wire(m M) []byte { b, _ := json.Marshal(m); return append(b, '\n') }
@@ -205,7 +207,7 @@ func (s *space) presence() {
 	s.broadcast(wire(M{"op": "people", "video": s.videoConfig(), "mode": s.mode(), "list": list, "offline": offline, "offlineMembers": away, "stream": s.stream, "name": s.db.Name, "closed": s.db.Closed}))
 	for id, a := range s.online {
 		a.send(wire(M{"op": "limits", "items": s.limitView(id), "now": time.Now().UnixMilli()}))
-		if s.isAdmin(id) {
+		if !a.browser && s.isAdmin(id) {
 			a.send(wire(M{"op": "bans", "list": banned}))
 		}
 	}
@@ -314,7 +316,17 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		fail(msg)
 		return
 	}
-	p := &peer{space: s, mediaAPI: h.mediaAPI, Conn: c, out: make(chan []byte, 64), id: q.Login}
+	h.joinRoom(c, scan, s, q, verified, false)
+}
+
+type roomReader interface {
+	Scan() bool
+	Bytes() []byte
+}
+
+func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, verified string, browser bool) {
+	fail := func(t string) { c.Write(wire(M{"op": "error", "text": t})) }
+	p := &peer{browser: browser, space: s, mediaAPI: h.mediaAPI, Conn: c, out: make(chan []byte, 64), id: q.Login}
 	s.mu.Lock()
 	if s.deleted || s.db.Users[p.id].Banned || verified != "" && verified != s.db.Users[p.id].Hash {
 		s.mu.Unlock()
@@ -322,7 +334,11 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if old := s.online[p.id]; old != nil {
-		old.Close()
+		if socket, ok := old.Conn.(*webSocket); ok {
+			socket.replaced()
+		} else {
+			old.Close()
+		}
 		if s.stream == p.id {
 			s.stream = ""
 		}
@@ -418,6 +434,20 @@ func (p *peer) handle(b []byte) {
 	var q request
 	if len(b) > 270000 || json.Unmarshal(b, &q) != nil {
 		return
+	}
+	if p.browser {
+		switch q.Op {
+		case "nickname", "color", "avatar", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing", "putFile", "getFile", "cancelFile":
+		case "watch":
+			for _, k := range q.Live {
+				if !strings.HasPrefix(k, "C") {
+					return
+				}
+			}
+			q.Stills = nil
+		default:
+			return
+		}
 	}
 	auditAction(q, s.id, p.id)
 	if p.moderate(q) {

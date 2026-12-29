@@ -94,3 +94,5 @@ footer .brand{margin-right:auto;font-size:20px}
 .archives a:hover,.archives a:focus-visible{background:#453661;border-color:var(--accent)}
 .archive-note{color:var(--muted);font-size:13px;line-height:1.55;margin:-6px 24px 20px}
 @media(max-width:540px){.archives{padding:0 15px 18px}.archives a{flex:1 1 100%}.archives small{margin-left:auto}.archive-note{margin-inline:15px}}
+
+.open-web{margin-left:auto;background:#7153dc;color:white;border-radius:12px;padding:11px 16px;white-space:nowrap}.open-web:hover{background:#8467fa}.open-web+.git{margin-left:0}@media(max-width:735px){nav .navlink{display:none}.open-web{padding:9px 11px}}@media(max-width:365px){.open-web+.git{display:none}}

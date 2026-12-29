@@ -68,6 +68,7 @@ func (p *peer) signalMedia(q request) {
 	p.media = session
 	p.mediaID = q.Session
 	p.space.demand()
+	session.Browser = p.browser
 	go session.Run(q.SDP)
 }
 
