@@ -34,11 +34,13 @@ public:
     }
 };
 
-inline HRESULT record(std::stop_token stop,DWORD processId,const std::function<void(QByteArray)> &deliver){
+inline HRESULT record(std::stop_token stop,DWORD processId,bool onlyTarget,const std::function<void(QByteArray)> &deliver){
     AUDIOCLIENT_ACTIVATION_PARAMS args{};
     args.ActivationType=AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
     args.ProcessLoopbackParams.TargetProcessId=processId;
-    args.ProcessLoopbackParams.ProcessLoopbackMode=PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+    args.ProcessLoopbackParams.ProcessLoopbackMode=onlyTarget
+        ? PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+        : PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
     PROPVARIANT params{};
     params.vt=VT_BLOB;
     params.blob={sizeof(args),reinterpret_cast<BYTE*>(&args)};
@@ -96,7 +98,7 @@ public:
         ++revision;
         if(thread.joinable()){thread.request_stop();thread.join();}
     }
-    void start(QObject *owner,DWORD processId,std::function<void(QByteArray)> callback){
+    void start(QObject *owner,DWORD processId,bool onlyTarget,std::function<void(QByteArray)> callback){
         stop();
         const auto revisionSnapshot=revision;
         thread=std::jthread([=,this](std::stop_token token){
@@ -107,7 +109,7 @@ public:
             };
             HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             if(SUCCEEDED(hr)){
-                hr=record(token,processId,publish);
+                hr=record(token,processId,onlyTarget,publish);
                 CoUninitialize();
             }
             if(FAILED(hr))publish({});

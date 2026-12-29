@@ -105,7 +105,7 @@ static bool desktopFrames(HMONITOR monitor,int fps,std::stop_token cancel,
     }
 }
 
-QStringList Capture::sources(){
+QVariantList Capture::sources(){
     items.clear();
     EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR display,HDC,LPRECT r,LPARAM ctx)->BOOL{
         auto &items=reinterpret_cast<Capture*>(ctx)->items;
@@ -118,17 +118,59 @@ QStringList Capture::sources(){
         if(!IsWindowVisible(window)||IsIconic(window)||(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOOLWINDOW))return TRUE;
         DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof cloaked);
         wchar_t title[512]{};
-        if(cloaked||!GetWindowTextW(window,title,512)||pid==GetCurrentProcessId())return TRUE;
-        reinterpret_cast<Capture*>(ctx)->items.push_back({window,false,"Окно   ·   "+QString::fromWCharArray(title),pid});
+        if(!pid||cloaked||!GetWindowTextW(window,title,512)||pid==GetCurrentProcessId())return TRUE;
+        reinterpret_cast<Capture*>(ctx)->items.push_back({window,false,QString::fromWCharArray(title),pid});
         return TRUE;
     },reinterpret_cast<LPARAM>(this));
-    QStringList names;for(auto &item:items)names<<item.name;return names;
+    QVariantList sources;
+    for(const auto &item:items)sources.append(QVariantMap{
+        {"screen",item.screen},{"title",item.name},{"index",sources.size()}});
+    return sources;
+}
+
+// Snapshots are local only. Never substitute desktop pixels for a window.
+std::function<QImage()> Capture::preview(int index) const{
+    if(index<0||index>=int(items.size()))return {};
+    return [target=items[index]]()->QImage{
+        RECT r{};
+        auto hwnd=static_cast<HWND>(target.id);
+        if(target.screen){
+            MONITORINFO m{sizeof(m)};
+            if(!GetMonitorInfoW(static_cast<HMONITOR>(target.id),&m))return {};
+            r=m.rcMonitor;
+        }else{
+            DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
+            if(pid!=target.pid||!IsWindowVisible(hwnd)||IsHungAppWindow(hwnd)||!GetWindowRect(hwnd,&r))return {};
+        }
+        const int w=r.right-r.left,h=r.bottom-r.top;
+        if(w<=0||h<=0||qint64(w)*h>35000000)return {};
+        const QSize thumbSize=QSize(w,h).scaled(400,224,Qt::KeepAspectRatio);
+        const QSize size=target.screen?thumbSize:QSize(w,h);
+        HDC desktop=GetDC(nullptr),dc=CreateCompatibleDC(desktop);
+        auto bitmap=CreateCompatibleBitmap(desktop,size.width(),size.height());
+        auto previous=SelectObject(dc,bitmap);
+        QImage result;
+        if(desktop&&dc&&bitmap&&previous){
+            PatBlt(dc,0,0,size.width(),size.height(),BLACKNESS);
+            SetStretchBltMode(dc,HALFTONE);
+            bool ok=target.screen?StretchBlt(dc,0,0,size.width(),size.height(),desktop,r.left,r.top,w,h,SRCCOPY):
+                                  PrintWindow(hwnd,dc,2);
+            SelectObject(dc,previous);
+            if(ok)result=QImage::fromHBITMAP(bitmap).scaled(thumbSize,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        }
+        DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(nullptr,desktop);
+        return result;
+    };
 }
 
 bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::function<void(QString)> error){
     stop();
     if(index<0||index>=int(items.size()))return false;
     auto target=items[index];
+    if(!target.screen){
+        DWORD pid=0;GetWindowThreadProcessId(static_cast<HWND>(target.id),&pid);
+        if(!pid||pid!=target.pid)return false;
+    }
     worker=std::jthread([=](std::stop_token cancel){
         HRESULT init=RoInitialize(RO_INIT_MULTITHREADED);
         if(FAILED(init)){error("Не удалось запустить захват");return;}

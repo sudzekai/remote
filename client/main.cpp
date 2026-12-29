@@ -21,6 +21,7 @@
 #include <QJsonArray>
 #include <wrl.h>
 #include "audio.h"
+#include "rtc.h"
 #include "update.h"
 #include "tray.h"
 #include "admin.h"
@@ -199,6 +200,9 @@ class Bridge : public QObject {
     }
     bool awake=false;
     Video video,webcam;
+    RtcTransport rtc;
+    QThreadPool previews;
+    int previewGeneration=0;
     std::map<QString,std::unique_ptr<Video>> remoteVideo;
     QSet<QString> streams;
     QString user;
@@ -232,7 +236,7 @@ class Bridge : public QObject {
         while(socket){
             int end=input.indexOf('\n');if(end<0)break;
             auto line=input.first(end);input.remove(0,end+1);
-            if(!line.startsWith('{')){receiveMedia(line);continue;}
+            if(!line.startsWith('{'))continue;
             auto obj=QJsonDocument::fromJson(line).object();
             auto op=obj["op"].toString();
             if(op.startsWith("file")){filePart(obj);continue;}
@@ -269,7 +273,7 @@ class Bridge : public QObject {
                 nextPassword.clear();
             }
             if(op=="pong"&&pingTime.isValid()){emit latency(int(pingTime.elapsed()));pingTime.invalidate();}
-            if(op=="slow"){(obj["camera"].toBool()?webcam:video).reduce();continue;}
+            if(op=="rtc"){rtc.fromServer(obj);continue;}
             if(op=="demand"){
                 video.audience(obj["screen"].toBool());webcam.audience(obj["camera"].toBool());continue;
             }
@@ -278,7 +282,7 @@ class Bridge : public QObject {
                 for(auto src:{&video,&webcam}){
                     src->maxHeight=std::clamp(l["Height"].toInt(1440),360,1440);
                     src->maxFPS=std::clamp(l["FPS"].toInt(60),5,60);
-                    src->maxRate=1000000*std::clamp(l["Mbps"].toInt(24),1,24);
+                    src->maxRate=1000000*std::clamp(l["Mbps"].toInt(20),1,20);
                 }
                 audio.presence(obj["list"].toVariant().toList());
                 bool inRoom=false;
@@ -312,7 +316,7 @@ class Bridge : public QObject {
         }
     }
 public:
-    ~Bridge() override {recordVoice(false);keepAwake(false);}
+    ~Bridge() override {cancelPreviews();previews.waitForDone();rtc.stop();recordVoice(false);keepAwake(false);}
     Q_INVOKABLE QVariantList voiceTime(){
         const auto ms=sessionClock.isValid()?sessionClock.elapsed():0;
         if(ms-checkpointMs>=30000){
@@ -338,6 +342,11 @@ public:
             bool ok=audio.selectOutput(d)&&preview.selectOutput(d);
             emit devicesChanged(true,ok);
         });
+        previews.setMaxThreadCount(2);
+        auto screensChanged=[this]{emit displaysChanged();};
+        connect(qGuiApp,&QGuiApplication::screenAdded,this,screensChanged);
+        connect(qGuiApp,&QGuiApplication::screenRemoved,this,screensChanged);
+        connect(qGuiApp,&QGuiApplication::primaryScreenChanged,this,screensChanged);
         endAlert.setSingleShot(true);
         connect(&endAlert,&QTimer::timeout,this,[this]{alerts.leave();});
         configureKeys();
@@ -357,17 +366,19 @@ public:
             a->setMaster(sound("master",100));
             a->setInputLevels(sound("gain",100),sound("gate",-70));
         }
-        auto transport=[this](QByteArray data){
-            if(data.isEmpty()||(data[0]=='S'&&!video.wanted))return;
-            if(socket&&socket->bytesToWrite()>700000&&(data[0]=='V'||data[0]=='C'))(data[0]=='V'?video:webcam).reduce();
-            if(socket&&upgraded&&joined&&((data[0]!='V'&&data[0]!='C')||socket->bytesToWrite()<1500000))socket->write(data+'\n');
+        rtc.signalServer=[this](QVariantMap data){if(joined)send(data);};
+        rtc.receive=[this](const QByteArray &packet){receiveMedia(packet);};
+        rtc.feedback=[this](bool cam,bool key,int loss){(cam?webcam:video).feedback(key,loss);};
+        rtc.failed=[this]{if(joined)emit mediaFailed();};
+        auto transport=[this](const QByteArray &data){
+            if(joined&&!data.isEmpty()&&(data[0]!='S'||video.wanted))rtc.publish(data);
         };
         connect(&audio,&Audio::packet,this,transport);
         connect(&video,&Video::packet,this,transport);
         connect(&webcam,&Video::packet,this,transport);
         connect(&webcam,&Video::failed,this,[this](QString reason){stopCamera();emit note(reason);});
         connect(&video,&Video::stats,this,&Bridge::stats);
-        connect(&audio,&Audio::failed,this,[this]{emit note("Звук ПК недоступен. Показ продолжается без звука ПК.");});
+        connect(&audio,&Audio::failed,this,[this]{emit note("Звук источника недоступен");});
         connect(&video,&Video::failed,this,[this](QString why){stopShare();emit note(why);});
         connect(&heartbeat,&QTimer::timeout,this,[this]{if(socket){pingTime.start();socket->write("{\"op\":\"ping\"}\n");}});
         connect(&deadline,&QTimer::timeout,this,[this]{closeRoom("Сервер не отвечает");});
@@ -442,7 +453,7 @@ public:
     Q_INVOKABLE void closeRoom(QString why){
         recordVoice(false);keepAwake(false);previousMs=0;
         posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();finishFile({});
-        nextPassword.clear();currentKey.clear();joined=false;preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
+        nextPassword.clear();currentKey.clear();joined=false;rtc.stop();preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
         if(socket){auto s=socket;socket=nullptr;s->disconnect(this);s->abort();s->deleteLater();}
         heartbeat.stop();deadline.stop();input.clear();auth.clear();upgraded=false;
         emit offline(why);
@@ -687,9 +698,33 @@ public:
     Q_INVOKABLE void send(QVariantMap data){
         if(socket&&upgraded)socket->write(QJsonDocument::fromVariant(data).toJson(QJsonDocument::Compact)+'\n');
     }
-    Q_INVOKABLE void keepOverlay(QWindow *window,int edge,int offset){
-        if(!window||!window->isVisible()||!window->screen())return;
-        const QRect area=window->screen()->availableGeometry().adjusted(12,12,-12,-12);
+    static QString screenKey(QScreen *display){
+        auto serial=display->serialNumber();
+        if(serial.isEmpty()||serial=="0")return display->name();
+        for(auto other:QGuiApplication::screens())
+            if(other!=display&&other->model()==display->model()&&other->serialNumber()==serial)return display->name();
+        return display->model()+"/"+serial;
+    }
+    Q_INVOKABLE QVariantList displays()const{
+        QVariantList result{QVariantMap{{"name","Основной экран"},{"key",""}}};
+        int i=0;
+        for(auto display:QGuiApplication::screens()){
+            auto size=display->size()*display->devicePixelRatio();
+            auto title=QString("%1 · %2   %3 × %4").arg(++i).arg(display->model().isEmpty()?display->name():display->model()).arg(size.width()).arg(size.height());
+            result.append(QVariantMap{{"name",title},{"key",screenKey(display)}});
+        }
+        return result;
+    }
+    Q_INVOKABLE QString overlayDisplay()const{return settings.value("overlay/display").toString();}
+    Q_INVOKABLE void chooseDisplay(QString key){settings.setValue("overlay/display",key);settings.sync();}
+    Q_INVOKABLE void keepOverlay(QWindow *window,int edge,int offset,bool overlay){
+        if(!window||!window->isVisible())return;
+        auto display=QGuiApplication::primaryScreen();
+        const auto key=overlay?overlayDisplay():QString();
+        for(auto screen:QGuiApplication::screens())if(!key.isEmpty()&&screenKey(screen)==key){display=screen;break;}
+        if(!display)return;
+        if(window->screen()!=display)window->setScreen(display);
+        const QRect area=display->availableGeometry().adjusted(12,12,-12,-12);
         const int dx=qMax(0,area.width()-window->width()),dy=qMax(0,area.height()-window->height());
         const int percent=qBound(0,offset,100);
         const QPoint pos=area.topLeft()+QPoint(edge<2?edge*dx:dx*percent/100,
@@ -714,7 +749,10 @@ public:
                 img.scaledToWidth(size,Qt::SmoothTransformation).save(&buf,"JPEG",78);
                 return QString("data:image/jpeg;base64,")+QString::fromLatin1(bytes.toBase64());
             };
-            if(!img.isNull())emit snapshot(key,uri(400),uri(24));
+            if(!img.isNull()){
+                if(key!="V"+user)send({{"op","stillDone"},{"stills",QStringList{key}}});
+                emit snapshot(key,uri(400),uri(24));
+            }
         };
     }
     Q_INVOKABLE int screenVolume(QString id){return audio.level("screen/"+id);}
@@ -747,7 +785,20 @@ public:
         if(webcam.sharing)send({{"op","camera"},{"value",false}});
         webcam.stop();emit cameraEnded();
     }
-    Q_INVOKABLE QStringList sources(){return video.sources();}
+    Q_INVOKABLE void cancelPreviews(){++previewGeneration;previews.clear();}
+    Q_INVOKABLE QVariantList sources(){cancelPreviews();return video.sources();}
+    Q_INVOKABLE void previewSource(int index){
+        auto grab=video.preview(index);
+        if(!grab)return;
+        previews.start([this,index,gen=previewGeneration,grab]{
+            auto image=grab();
+            QByteArray jpeg;QBuffer buf(&jpeg);buf.open(QIODevice::WriteOnly);
+            if(!image.isNull())image.save(&buf,"JPEG",78);
+            QMetaObject::invokeMethod(this,[this,index,gen,jpeg]{
+                if(gen==previewGeneration)emit sourcePreview(index,jpeg.isEmpty()?QString():"data:image/jpeg;base64,"+QString::fromLatin1(jpeg.toBase64()));
+            },Qt::QueuedConnection);
+        });
+    }
     Q_INVOKABLE int sound(QString key,int fallback){
         return settings.value("sound/"+key,fallback).toInt();
     }
@@ -799,7 +850,8 @@ public:
     Q_INVOKABLE bool join(bool on,bool mutedOutput){
         if(on)audio.deafen(mutedOutput);
         if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
-        if(!on){recordVoice(false);keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+        if(on&&!rtc.start()){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
+        if(!on){rtc.stop();recordVoice(false);keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
         joined=on;
         if(!on||mutedOutput)send({{"op","mute"},{"value",true}});
         send({{"op","voice"},{"value",on},{"deaf",mutedOutput}});
@@ -811,10 +863,10 @@ public:
         send({{"op","mute"},{"value",!on}});
         return on;
     }
-    Q_INVOKABLE bool share(int source,int height,int fps,int rate,bool sound){
-        if(!joined||!video.start(source,height,fps,rate)){emit note("Источник недоступен");return false;}
+    Q_INVOKABLE bool share(int source,int height,int fps,bool sound){
+        if(!joined||!video.start(source,height,fps)){emit note("Источник недоступен");return false;}
         send({{"op","share"},{"value",true}});
-        if(sound)audio.startDesktop();
+        if(sound)audio.startDesktop(video.soundProcess(source));
         return true;
     }
     Q_INVOKABLE void stopShare(){
@@ -822,6 +874,9 @@ public:
         video.stop();audio.stopDesktop();emit ended();
     }
 signals:
+    void displaysChanged();
+    void sourcePreview(int index,QString image);
+    void mediaFailed();
     void devicesChanged(bool output,bool ok);
     void screenLevelChanged(QString id,int value);
     void shortcut(int index,bool down);

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/go-sql-driver/mysql"
+	w "github.com/pion/webrtc/v4"
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 	"os"
@@ -27,6 +28,7 @@ type space struct {
 	sql      *sql.DB
 }
 type catalog struct {
+	mediaAPI    *w.API
 	mu          sync.RWMutex // Always lock the catalog before a space.
 	sql         *sql.DB
 	rooms       map[string]*space

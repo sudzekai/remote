@@ -53,6 +53,13 @@ struct Codec {
         if(size.width()>bounds.width()||size.height()>height)size.scale(bounds,Qt::KeepAspectRatio);
         int width=size.width()&~1;int rows=size.height()&~1;
         if(width<32||rows<32)return {};
+        if(enc&&w==width&&h==rows&&fps==lastFPS&&rate!=lastRate){
+            SBitrateInfo target{SPATIAL_LAYER_ALL,rate};
+            int first=rate>lastRate?ENCODER_OPTION_MAX_BITRATE:ENCODER_OPTION_BITRATE;
+            int second=rate>lastRate?ENCODER_OPTION_BITRATE:ENCODER_OPTION_MAX_BITRATE;
+            if(enc->SetOption(ENCODER_OPTION(first),&target)==0&&enc->SetOption(ENCODER_OPTION(second),&target)==0)
+                lastRate=rate;
+        }
         if((!enc||w!=width||h!=rows||fps!=lastFPS||rate!=lastRate)&&!setup(width,rows,fps,rate))return "error";
         if(image.size()!=QSize(w,h))image=image.scaled(w,h,Qt::IgnoreAspectRatio,Qt::FastTransformation);
         if(image.format()!=QImage::Format_RGB32&&image.format()!=QImage::Format_ARGB32&&image.format()!=QImage::Format_ARGB32_Premultiplied)
@@ -71,15 +78,15 @@ struct Codec {
             for(int j=0;j<l.iNalCount;j++)n+=l.pNalLengthInByte[j];
             payload.append(reinterpret_cast<const char*>(l.pBsBuf),n);
         }
-        return QByteArray(bs.eFrameType==videoFrameTypeIDR?"VKH":"VDH")+payload.toBase64();
+        return QByteArray("V")+payload;
     }
     QVideoFrame decode(const QByteArray &packet){
         if(!dec){
-            if(packet[1]!='K'||WelsCreateDecoder(&dec)!=0||!dec)return {};
+            if(WelsCreateDecoder(&dec)!=0||!dec)return {};
             SDecodingParam p{};p.sVideoProperty.eVideoBsType=VIDEO_BITSTREAM_AVC;
             if(dec->Initialize(&p)!=0){reset();return {};}
         }
-        auto data=QByteArray::fromBase64(packet.mid(3));
+        auto data=packet.mid(1);
         if(data.isEmpty())return {};
         SBufferInfo info{};unsigned char *buffers[3]{};
         dec->DecodeFrameNoDelay(reinterpret_cast<const unsigned char*>(data.constData()),data.size(),buffers,&info);
@@ -103,7 +110,7 @@ class Video: public QObject {
     QPointer<QVideoSink> sink;
     QThreadPool pool;
     Codec codec;
-    int revision=0,queued=0,height=1080,fps=60,rate=8000000,frames=0;
+    int revision=0,queued=0,height=1080,fps=60,frames=0;
     qint64 last=-1000,mark=0;
     QElapsedTimer clock;
 public:
@@ -113,34 +120,46 @@ public:
         auto f=std::move(thumbnail);thumbnail={};f(frame.toImage());
     }
     bool sharing=false;
-    std::atomic<int> maxHeight{1440},maxFPS{60},maxRate{24000000},quality{100};
+    std::atomic<int> maxHeight{1440},maxFPS{60},maxRate{20000000},targetRate{4000000};
     std::atomic<bool> wanted{false},forceKey{false};
-    qint64 lastSlow=-3000;
+    qint64 lastSlow=-3000,lastIncrease=0;
     void audience(bool value){
         if(value&&!wanted)forceKey=true;
         wanted=value;
     }
-    void reduce(){
-        if(!sharing||clock.elapsed()-lastSlow<2000)return;
-        lastSlow=clock.elapsed();quality=std::max(35,quality.load()-15);
+    void feedback(bool key,int loss){
+        if(!sharing||!wanted)return;
+        if(key){forceKey=true;return;}
+        const auto now=clock.elapsed();
+        const int cap=std::min(maxRate.load(),camera?2500000:20000000);
+        const int current=std::min(cap,targetRate.load());
+        if(loss>=6&&now-lastSlow>=1200){
+            targetRate=std::max(250000,current*(loss>=24?65:82)/100);
+            lastSlow=now;
+        }else if(loss<3&&now-lastSlow>=4500&&now-lastIncrease>=2200){
+            targetRate=std::min(cap,current+std::max(180000,current/8));
+            lastIncrease=now;
+        }
     }
-    QByteArray compress(const QImage &frame,int h,int fr,int r,qint64 now){
+    QByteArray compress(const QImage &frame,int h,int fr,int ceiling,qint64 now){
         if(!wanted)return {};
-        if(forceKey.exchange(false))codec.reset();
-        auto percent=quality.load();
-        return codec.encode(frame,std::max(240,std::min(h,maxHeight.load())*(100+percent)/200),
-            std::min(fr,maxFPS.load()),std::min(r,maxRate.load()*85/100)*percent/100,now);
+        if(forceKey.exchange(false)&&codec.enc)codec.enc->ForceIntraFrame(true);
+        const auto bitrate=std::min({ceiling,maxRate.load(),targetRate.load(),20000000});
+        return codec.encode(frame,std::min(h,maxHeight.load()),std::min(fr,maxFPS.load()),bitrate,now);
     }
     Video(){pool.setMaxThreadCount(1);}
     ~Video(){stop();pool.waitForDone();}
     void output(QVideoSink *s){sink=s;}
     void detach(QVideoSink *s){if(sink==s)sink=nullptr;}
-    QStringList sources(){return capture.sources();}
-    bool start(int index,int rows,int fr,int mbps){
-        stop();height=rows;fps=fr;rate=mbps*1000000;
+    QVariantList sources(){return capture.sources();}
+    std::function<QImage()> preview(int index){return capture.preview(index);}
+    unsigned long soundProcess(int index)const{return capture.soundProcess(index);}
+    bool start(int index,int rows,int fr){
+        stop();height=std::clamp(rows,240,1440);fps=std::clamp(fr,5,60);
+        targetRate=std::min(maxRate.load(),height>=1080?6000000:3000000);
         clock.start();mark=frames=0;
         auto inflight=std::make_shared<std::atomic_int>(0);
-        sharing=capture.start(index,fr,[this,inflight,seq=revision,h=height,r=rate,fr,previous=qint64(-1000)](QImage frame) mutable {
+        sharing=capture.start(index,fr,[this,inflight,seq=revision,h=height,r=20000000,fr,previous=qint64(-1000)](QImage frame) mutable {
             if(inflight->load()>=3)return;
             auto now=clock.elapsed();
             if(now-previous<1000/std::min(fr,maxFPS.load())-1)return;
@@ -200,7 +219,7 @@ public:
         return true;
     }
     void stop(){
-        wanted=false;quality=100;lastSlow=-3000;thumbnail={};sharing=false;++revision;
+        wanted=false;targetRate=2000000;lastSlow=-3000;lastIncrease=0;thumbnail={};sharing=false;++revision;
         if(camera){camera->stop();session.reset();camera.reset();}
         queued=0;last=-1000;capture.stop();
         pool.clear();pool.start([this]{codec.reset();});
@@ -208,7 +227,6 @@ public:
     }
     void receive(QByteArray data){
         if(sharing||queued>8||data.size()<4)return;
-        if(data[2]!='H'){if(data[1]=='K')emit stats("Для просмотра обновите клиент ведущего");return;}
         ++queued;
         pool.start([this,data,seq=revision]{
             auto frame=codec.decode(data);

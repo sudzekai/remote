@@ -1,8 +1,8 @@
 package main
 
 import (
-	"encoding/base64"
-	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
+	w "github.com/pion/webrtc/v4"
+	"remote/internal/rtc"
 	"time"
 )
 
@@ -11,69 +11,90 @@ type videoLimits struct{ Height, FPS, Mbps, Idle int }
 func (s *space) videoConfig() videoLimits {
 	l := s.db.Policy.Video
 	if l.Height == 0 {
-		return videoLimits{1440, 60, 24, 0}
+		return videoLimits{1440, 60, 20, 0}
 	}
+	l.Mbps = min(20, max(1, l.Mbps))
 	return l
 }
-
-type meter struct {
-	start, warn   time.Time
-	frames, bytes int
-	valid         bool
+func (p *peer) stopMedia() {
+	if p.media != nil {
+		p.media.Close()
+		p.media = nil
+	}
+	p.mediaID = ""
+	p.live = nil
+	p.once = nil
 }
-
-func (m *meter) allow(b []byte, l videoLimits, now time.Time) bool {
-	if len(b) < 5 || b[2] != 'H' || (b[1] != 'K' && b[1] != 'D') {
-		return false
+func (p *peer) signalMedia(q request) {
+	if !p.voice || p.restricted("voice") || p.mediaAPI == nil || len(q.Session) > 64 || q.Session == "" {
+		return
 	}
-	if now.Sub(m.start) >= time.Second {
-		m.start = now
-		m.bytes = 0
-		m.frames = 0
+	if q.Type == "answer" {
+		if p.media != nil && p.mediaID == q.Session {
+			p.media.Answer(q.SDP)
+		}
+		return
 	}
-	m.frames++
-	m.bytes += base64.StdEncoding.DecodedLen(len(b) - 3)
-	if m.frames > l.FPS || m.bytes > l.Mbps*125000 {
-		m.valid = false
-		return false
+	if q.Type != "offer" || p.media != nil {
+		return
 	}
-	key := b[1] == 'K'
-	if !key && !m.valid {
-		return false
+	var session *rtc.Session
+	deliver := func(event M) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.online[p.id] != p || p.media != session || !p.voice {
+			return
+		}
+		event["op"] = "rtc"
+		event["session"] = p.mediaID
+		p.send(wire(event))
+		if event["state"] == "failed" {
+			p.voice = false
+			p.camera = false
+			p.screen = false
+			p.space.presence()
+		}
 	}
-	m.valid = false
-	data, err := base64.StdEncoding.DecodeString(string(b[3:]))
+	var err error
+	session, err = rtc.NewSession(p.mediaAPI, p.id, func(d w.SessionDescription) {
+		deliver(M{"type": d.Type.String(), "sdp": d.SDP})
+	}, func(kind byte, key bool) {
+		deliver(M{"kind": string(kind), "key": key, "loss": 32})
+	}, func() { deliver(M{"state": "failed"}) })
 	if err != nil {
-		return false
+		p.send(wire(M{"op": "rtc", "session": q.Session, "state": "failed"}))
+		return
 	}
-	var au h264.AnnexB
-	if au.Unmarshal(data) != nil {
-		return false
-	}
-	sps, idr, slice := false, false, false
-	for _, nal := range au {
-		if len(nal) == 0 {
-			return false
-		}
-		switch nal[0] & 31 {
-		case 7:
-			var info h264.SPS
-			if !key || info.Unmarshal(nal) != nil || info.Height() <= 0 || info.Width() <= 0 || info.Height() > l.Height || info.Width() > l.Height*16/9 {
-				return false
-			}
-			sps = true
-		case 5:
-			idr = true
-		case 1:
-			slice = true
-		case 6, 8, 9, 12:
-		default:
-			return false
-		}
-	}
-	m.valid = key && sps && idr || !key && !idr && slice
-	return m.valid
+	p.media = session
+	p.mediaID = q.Session
+	p.space.demand()
+	go session.Run(q.SDP)
 }
+
+// Keep all subscription and permission decisions off the RTP forwarding path.
+func (p *peer) subscriptions() map[*rtc.Source]bool {
+	want := map[*rtc.Source]bool{}
+	for id, src := range p.online {
+		if src == p || !src.voice || src.media == nil {
+			continue
+		}
+		tracks := src.media.Sources
+		if !p.deaf {
+			want[tracks['A']] = true
+		}
+		if src.screen && (p.live["V"+id] || p.once["V"+id]) {
+			want[tracks['V']] = true
+		}
+		if !p.deaf && src.screen && p.live["V"+id] {
+			want[tracks['S']] = true
+		}
+		if src.camera && p.live["C"+id] {
+			want[tracks['C']] = true
+		}
+	}
+	return want
+}
+
 func (p *peer) watch(q request) {
 	if !p.voice {
 		return
@@ -90,6 +111,7 @@ func (p *peer) watch(q request) {
 	for _, key := range q.Stills {
 		if p.available(key) && key[0] == 'V' {
 			p.once[key] = true
+			p.previewUntil = time.Now().Add(6 * time.Second)
 		}
 	}
 	p.space.demand()
@@ -103,6 +125,11 @@ func (p *peer) available(key string) bool {
 }
 func (s *space) demand() {
 	viewers := map[string]bool{}
+	for _, p := range s.online {
+		if !p.voice {
+			p.stopMedia()
+		}
+	}
 	for _, v := range s.online {
 		for _, set := range []map[string]bool{v.live, v.once} {
 			for k := range set {
@@ -122,67 +149,31 @@ func (s *space) demand() {
 			p.send(wire(M{"op": "demand", "screen": v, "camera": c}))
 		}
 	}
-}
-func (p *peer) relay(b []byte) {
-	s := p.space
-	kind := b[0]
-	key := string(kind) + p.id
-	now := time.Now()
-	if kind == 'A' {
-		p.activeAt = now
-	}
-	if kind == 'S' {
-		key = "V" + p.id
-	}
-	if kind == 'C' || kind == 'V' {
-		meter := &p.screenRate
-		if kind == 'C' {
-			meter = &p.camRate
-		}
-		if !meter.allow(b, s.videoConfig(), now) {
-			if now.Sub(meter.warn) > 2*time.Second {
-				p.send(wire(M{"op": "slow", "camera": kind == 'C'}))
-				meter.warn = now
-			}
-			return
-		}
-		p.activeAt = now
-	}
-	data := append([]byte(p.id+"|"), b...)
-	data = append(data, 10)
-	changed := false
-	for _, v := range s.online {
-		if v == p || !v.voice {
-			continue
-		}
-		once := kind == 'V' && len(b) > 1 && b[1] == 'K' && v.once[key]
-		if kind != 'A' && !once && !v.live[key] {
-			continue
-		}
 
-		if (kind == 'V' || kind == 'C') && len(v.out) > cap(v.out)/2 {
-			m := &p.screenRate
-			if kind == 'C' {
-				m = &p.camRate
-			}
-			if now.Sub(m.warn) > 2*time.Second {
-				p.send(wire(M{"op": "slow", "camera": kind == 'C'}))
-				m.warn = now
-			}
+	for _, p := range s.online {
+		if p.media == nil {
 			continue
 		}
-		if once {
-			delete(v.once, key)
-			changed = true
-		}
-		v.send(data)
-	}
-	if changed {
-		s.demand()
+		maxMbps := s.videoConfig().Mbps
+		tracks := p.media.Sources
+		tracks['A'].Enable(!p.mute && !p.deaf, maxMbps)
+		tracks['S'].Enable(p.screen && p.sendScreen, maxMbps)
+		tracks['V'].Enable(p.screen && p.sendScreen, maxMbps)
+		tracks['C'].Enable(p.camera && p.sendCam, maxMbps)
+		p.media.Subscribe(p.subscriptions())
 	}
 }
 func (s *space) checkIdle(now time.Time) {
 	l := s.videoConfig()
+	for _, p := range s.online {
+		if len(p.once) > 0 && now.After(p.previewUntil) {
+			p.once = nil
+			s.demand()
+		}
+		if p.media != nil && p.media.LastActive().After(p.activeAt) {
+			p.activeAt = p.media.LastActive()
+		}
+	}
 	if l.Idle == 0 {
 		return
 	}

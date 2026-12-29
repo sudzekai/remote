@@ -127,7 +127,7 @@ class Audio : public QObject {
         if(!enc)return;
         unsigned char encoded[1500];
         int n=opus_encode(enc,samples,960,encoded,sizeof encoded);
-        if(n>0)emit packet(QByteArray(1,type)+QByteArray(reinterpret_cast<char*>(encoded),n).toBase64());
+        if(n>0)emit packet(QByteArray(1,type)+QByteArray(reinterpret_cast<char*>(encoded),n));
     }
     void readMic(QIODevice *io){
         pending+=io->readAll();
@@ -219,7 +219,7 @@ public:
             p.voice=type=='A';
             p.volume=p.voice?(muted(id)?0.f:level(id)/100.f):level("screen/"+id)/100.f;
         }
-        auto b=QByteArray::fromBase64(bytes.mid(1));
+        auto b=bytes.mid(1);
         if(!p.decoder||b.isEmpty())return;
         short samples[960];
         int n=opus_decode(p.decoder,reinterpret_cast<const unsigned char*>(b.data()),b.size(),samples,960,0);
@@ -326,12 +326,12 @@ public:
         connect(io,&QIODevice::readyRead,this,[this,io]{readMic(io);});
         return true;
     }
-    void startDesktop(){
+    void startDesktop(DWORD windowPid){
         stopDesktop();
         system=opus_encoder_create(48000,1,OPUS_APPLICATION_AUDIO,nullptr);
         if(!system){emit failed();return;}
         opus_encoder_ctl(system,OPUS_SET_BITRATE(96000));
-        desktop.start(this,GetCurrentProcessId(),[this](QByteArray pcm){
+        desktop.start(this,windowPid?windowPid:GetCurrentProcessId(),windowPid!=0,[this](QByteArray pcm){
             if(pcm.isEmpty()){stopDesktop();emit failed();return;}
             encode(system,'S',reinterpret_cast<const short*>(pcm.constData()));
         });

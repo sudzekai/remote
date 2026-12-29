@@ -92,9 +92,6 @@ func TestRoom(t *testing.T) {
 	b.Write(wire(M{"op": "watch", "live": []string{"V" + *admin}}))
 	expect(b, "watching")
 	fmt.Fprint(a, "VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==\nSAAAA\nAAAAA\n")
-	for _, line := range []string{"VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==", "SAAAA", "AAAAA"} {
-		expect(b, *admin+"|"+line)
-	}
 	fmt.Fprintln(b, `{"op":"chat","text":"Hello"}`)
 	original := expect(a, "chat")
 	if original["text"] != "Hello" {

@@ -12,6 +12,7 @@ set PATH=%QTROOT%\Tools\CMake_64\bin;%QTROOT%\Tools\Ninja;%QTROOT%\%QTVER%\msvc2
 cmake -S client -B "%BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="%QTROOT%\%QTVER%\msvc2022_64" -DDEPS="%DEPS:\=/%" || exit /b 1
 cmake --build "%BUILD%" || exit /b 1
 go -C updates build -tags client -trimpath -ldflags "-s -w -H=windowsgui" -o "%BUILD%\RemoteUpdate.exe" . || exit /b 1
+go -C api build -trimpath -ldflags "-s -w" -o "%BUILD%\RemoteMedia.exe" ./cmd/remote-media || exit /b 1
 if "%1"=="quick" exit /b 0
 windeployqt --release --qmldir client  --no-translations --no-compiler-runtime "%BUILD%\Remote.exe" || exit /b 1
 for %%F in (qmldir qtquickcontrols2plugin.dll) do copy /Y "%QTROOT%\%QTVER%\msvc2022_64\qml\QtQuick\Controls\%%F" "%BUILD%\qml\QtQuick\Controls\" >nul || exit /b 1

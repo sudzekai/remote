@@ -1,7 +1,7 @@
 package main
 
 import (
-	"strings"
+	"remote/internal/rtc"
 	"testing"
 	"time"
 )
@@ -10,7 +10,12 @@ func TestConcurrentStreams(t *testing.T) {
 	s := testSpace(t)
 	s.online = map[string]*peer{}
 	for _, id := range []string{"one", "two", "viewer"} {
-		s.online[id] = &peer{space: s, id: id, voice: true, out: make(chan []byte, 64)}
+		session, err := rtc.NewSession(nil, id, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		s.online[id] = &peer{media: session, space: s, id: id, voice: true, out: make(chan []byte, 64)}
 	}
 	for _, id := range []string{"one", "two"} {
 		for _, op := range []string{"share", "camera"} {
@@ -22,18 +27,26 @@ func TestConcurrentStreams(t *testing.T) {
 	for len(v.out) > 0 {
 		<-v.out
 	}
+	want := v.subscriptions()
+	if len(want) != 8 {
+		t.Fatal("expected audio, screen audio, camera and screen from both publishers")
+	}
 	for _, id := range []string{"one", "two"} {
-		for _, line := range []string{"VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==", "CKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==", "SAAAA"} {
-			s.online[id].handle([]byte(line))
-			select {
-			case b := <-v.out:
-				if strings.TrimSpace(string(b)) != id+"|"+line {
-					t.Fatal(string(b))
-				}
-			default:
-				t.Fatal("missing", id, line)
+		for _, track := range s.online[id].media.Sources {
+			if !want[track] {
+				t.Fatal("missing", id)
 			}
 		}
+		for _, line := range []string{"VKHAAAA", "CKHAAAA", "SAAAA", "AAAAA"} {
+			s.online[id].handle([]byte(line))
+		}
+	}
+	if len(v.out) > 0 {
+		t.Fatal("media passed over control socket")
+	}
+	v.deaf = true
+	if len(v.subscriptions()) != 4 {
+		t.Fatal("deaf viewer received audio")
 	}
 	s.online["one"].handle(wire(M{"op": "voice", "value": false}))
 	if s.online["one"].camera || s.online["one"].screen || !s.online["two"].camera || s.stream != "two" {
@@ -46,34 +59,29 @@ func TestPreviewOnce(t *testing.T) {
 	p := &peer{space: s, id: "p", voice: true, screen: true, out: make(chan []byte, 20)}
 	v := &peer{space: s, id: "v", voice: true, out: make(chan []byte, 20)}
 	s.online = map[string]*peer{"p": p, "v": v}
-	frame := []byte("VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==")
-	p.handle(frame)
-	if len(v.out) != 0 {
-		t.Fatal("unsubscribed")
+	var err error
+	p.media, err = rtc.NewSession(nil, "p", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.media.Close()
+	v.watch(request{Stills: []string{"Vp"}})
+	if !p.sendScreen || !v.subscriptions()[p.media.Sources['V']] || v.subscriptions()[p.media.Sources['S']] {
+		t.Fatal("preview")
+	}
+	v.handle(wire(M{"op": "stillDone", "stills": []string{"Vp"}}))
+	if p.sendScreen {
+		t.Fatal("preview remained active")
 	}
 	v.watch(request{Stills: []string{"Vp"}})
-	p.handle(frame)
-	p.handle(frame)
-	p.handle([]byte("SAAAA"))
-	if len(v.out) != 1 || p.sendScreen {
-		t.Fatal("one shot")
+	s.checkIdle(time.Now().Add(8 * time.Second))
+	if p.sendScreen {
+		t.Fatal("preview timeout")
 	}
-	l := videoLimits{359, 5, 1, 1}
-	m := meter{}
-	if m.allow(frame, l, time.Now()) {
-		t.Fatal("resolution")
+	s.db.Policy.Video = videoLimits{720, 30, 24, 1}
+	if s.videoConfig().Mbps != 20 {
+		t.Fatal("old policy")
 	}
-	l.Height = 720
-	m = meter{}
-	for range 5 {
-		if !m.allow(frame, l, time.Now()) {
-			t.Fatal("valid")
-		}
-	}
-	if m.allow(frame, l, time.Now()) {
-		t.Fatal("fps")
-	}
-	s.db.Policy.Video = l
 	s.checkIdle(time.Now().Add(61 * time.Second))
 	if p.voice || v.voice {
 		t.Fatal("idle")

@@ -58,7 +58,7 @@ ApplicationWindow {
     }
     function toggleShare(){
         if(presenting){hub.stopShare();return}
-        source.model=hub.sources();source.currentIndex=0;shareDialog.open()
+        shareDialog.screens=true;shareDialog.open();shareDialog.refresh()
     }
     component ToolIcon: Button {
         id:tool
@@ -202,6 +202,8 @@ ApplicationWindow {
     property bool talking:false
     property bool overlayEnabled:!!hub.sound("overlay",0)
     readonly property int oldCorner:hub.sound("corner",0)
+    property var displayOptions:hub.displays()
+    property string chosenDisplay:hub.overlayDisplay()
     property int overlayEdge:Math.max(0,Math.min(3,hub.sound("overlayEdge",oldCorner%2)))
     property int edgeOffset:Math.max(0,Math.min(100,hub.sound("edgeOffset",oldCorner<2?0:100)))
     property int transparency:Math.max(0,Math.min(90,hub.sound("overlayTransparency",50)))
@@ -219,7 +221,7 @@ ApplicationWindow {
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowTransparentForInput|Qt.WindowDoesNotAcceptFocus
         color:"transparent";visible:overlayEnabled&&joined&&voicePeople.length>0
         width:262;height:Math.min(Screen.height-36,voicePeople.length*49+12)
-        function place(){if(visible)hub.keepOverlay(voiceOverlay,win.overlayEdge,win.edgeOffset)}
+        function place(){if(visible)hub.keepOverlay(voiceOverlay,win.overlayEdge,win.edgeOffset,true)}
         onVisibleChanged:if(visible)Qt.callLater(place)
         onHeightChanged:if(visible)Qt.callLater(place)
         Connections {
@@ -319,26 +321,96 @@ ApplicationWindow {
     }
     Popup {
         id:shareDialog
-        anchors.centerIn:Overlay.overlay;modal:true;width:440;padding:22
-        background:Rectangle{color:surface;radius:16;border.color:line}
+        anchors.centerIn:Overlay.overlay;modal:true;width:Math.min(win.width-60,758);height:Math.min(win.height-50,626);padding:22
+        property var items:[]
+        property bool screens:true
+        property int selectedSource:-1
+        property var pictures:({})
+        readonly property var choices:items.filter(i=>i.screen===screens)
+        function refresh(){
+            items=hub.sources();pictures={};selectedSource=choices.length?choices[0].index:-1
+            sourceGrid.positionViewAtBeginning()
+        }
+        function changeTab(isScreen){
+            if(isScreen===screens)return
+            screens=isScreen;selectedSource=choices.length?choices[0].index:-1
+            sourceGrid.positionViewAtBeginning()
+        }
+        onClosed:{hub.cancelPreviews();items=[];pictures={};selectedSource=-1}
+        Connections {
+            target:hub
+            function onSourcePreview(index,image){
+                if(!shareDialog.visible)return
+                const next=Object.assign({},shareDialog.pictures)
+                next[index]=image
+                shareDialog.pictures=next
+            }
+        }
+        background:Rectangle{color:surface;radius:18;border.color:line}
         contentItem:ColumnLayout {
             spacing:13
-            LabelText {text:"Демонстрация экрана";font.pixelSize:22;font.bold:true}
-            LabelText {text:"Источник";color:dim}
-            Picker {id:source;Layout.fillWidth:true}
             RowLayout {
-                Picker {id:quality;model:["1080p","1440p","720p","540p"];Layout.fillWidth:true}
-                Picker {id:frames;model:["60 FPS","30 FPS","24 FPS","15 FPS"];Layout.fillWidth:true}
-                Picker {id:rate;model:["8 Мбит/с","12 Мбит/с","16 Мбит/с","20 Мбит/с","24 Мбит/с","4 Мбит/с","2 Мбит/с"];Layout.fillWidth:true}
+                Layout.fillWidth:true
+                LabelText {text:"Демонстрация экрана";font.pixelSize:22;font.bold:true;Layout.fillWidth:true}
+                ToolIcon {glyph:"\uf659";hint:"Закрыть";implicitHeight:31;size:16;onClicked:shareDialog.close()}
             }
-            RemoteCheck {id:systemAudio;text:"Передавать звук ПК без Remote"}
-            LabelText {Layout.fillWidth:true;wrapMode:Text.Wrap;color:dim;text:"При включении звука будут слышны все приложения, даже при показе отдельного окна."}
             RowLayout {
-                Action {text:"Отмена";onClicked:shareDialog.close()}
+                Layout.fillWidth:true;spacing:8
+                Action {text:"Экраны";main:shareDialog.screens;Layout.preferredWidth:116;onClicked:shareDialog.changeTab(true)}
+                Action {text:"Окна";main:!shareDialog.screens;Layout.preferredWidth:116;onClicked:shareDialog.changeTab(false)}
                 Item {Layout.fillWidth:true}
-                Action {text:"Начать показ";main:true;enabled:source.currentIndex>=0;onClicked:{
+                ToolIcon {glyph:"\uf130";hint:"Обновить список";implicitHeight:36;size:16;onClicked:shareDialog.refresh()}
+            }
+            GridView {
+                id:sourceGrid;Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+                model:shareDialog.choices;cellWidth:Math.floor((width-8)/3);cellHeight:161
+                boundsBehavior:Flickable.StopAtBounds
+                ScrollBar.vertical:ScrollBar {}
+                LabelText {anchors.centerIn:parent;visible:!sourceGrid.count;text:"Нет доступных источников";color:dim}
+                delegate:Rectangle {
+                    id:card;required property var modelData
+                    readonly property bool chosen:shareDialog.selectedSource===modelData.index
+                    width:sourceGrid.cellWidth-8;height:sourceGrid.cellHeight-9;radius:13
+                    color:chosen?Qt.alpha(accent,.13):hover.containsMouse?tint:input
+                    border.color:chosen?accent:hover.containsMouse?dim:line;border.width:chosen?2:1
+                    Component.onCompleted:if(shareDialog.pictures[modelData.index]===undefined)hub.previewSource(modelData.index)
+                    Rectangle {
+                        anchors{top:parent.top;left:parent.left;right:parent.right;margins:7}
+                        height:108;radius:8;color:"#131316"
+                        Image {id:shot;anchors.fill:parent;anchors.margins:2;fillMode:Image.PreserveAspectFit;cache:false;source:shareDialog.pictures[card.modelData.index]||""}
+                        LabelText {anchors.centerIn:parent;visible:shot.status!==Image.Ready;font.family:bootstrap.name;text:"\uf301";color:"#929198";font.pixelSize:24}
+                        Rectangle {anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;visible:card.chosen;width:23;height:23;radius:12;color:accent
+                            LabelText {anchors.centerIn:parent;font.family:bootstrap.name;text:"\uf26e";color:"white";font.pixelSize:17}}
+                    }
+                    LabelText {anchors{left:parent.left;right:parent.right;bottom:parent.bottom;margins:10}
+                        text:card.modelData.title;font.pixelSize:13;font.weight:Font.DemiBold}
+                    MouseArea {id:hover;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;hoverEnabled:true
+                        onClicked:shareDialog.selectedSource=card.modelData.index
+                        ToolTip.visible:containsMouse;ToolTip.delay:600;ToolTip.text:card.modelData.title}
+                }
+            }
+            Rectangle {Layout.fillWidth:true;implicitHeight:1;color:line}
+            RowLayout {
+                Layout.fillWidth:true;spacing:12
+                ColumnLayout {
+                    Layout.fillWidth:true;spacing:5
+                    LabelText {text:"Разрешение";color:dim;font.pixelSize:13}
+                    Picker {id:quality;model:["1080p","1440p","720p","540p"];Layout.fillWidth:true}
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true;spacing:5
+                    LabelText {text:"Частота кадров";color:dim;font.pixelSize:13}
+                    Picker {id:frames;model:["60 FPS","30 FPS","24 FPS","15 FPS"];Layout.fillWidth:true}
+                }
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                RemoteCheck {id:systemAudio;text:"Передавать звук"}
+                Item {Layout.fillWidth:true}
+                Action {text:"Отмена";onClicked:shareDialog.close()}
+                Action {text:"Начать показ";main:true;enabled:shareDialog.selectedSource>=0;onClicked:{
                     notice="";metrics=""
-                    presenting=hub.share(source.currentIndex,parseInt(quality.currentText),parseInt(frames.currentText),parseInt(rate.currentText),systemAudio.checked)
+                    presenting=hub.share(shareDialog.selectedSource,parseInt(quality.currentText),parseInt(frames.currentText),systemAudio.checked)
                     shareDialog.close()
                 }}
             }
@@ -846,7 +918,7 @@ ApplicationWindow {
             author=msg.name;preview=messagePreview(msg.text||msg.filename||"Вложение");sender=msg.id;mid=msg.mid||"";mention=tag
             visible=true;place();dismiss.restart()
         }
-        function place(){if(visible)hub.keepOverlay(toast,toastCorner%2,toastCorner<2?0:100)}
+        function place(){if(visible)hub.keepOverlay(toast,toastCorner%2,toastCorner<2?0:100,false)}
         Connections {target:win;function onToastCornerChanged(){toast.place()}}
         Timer {id:dismiss;interval:5500;onTriggered:toast.hide()}
         Rectangle {
@@ -886,6 +958,11 @@ ApplicationWindow {
     }
     Connections {
         id:roomEvents;target: hub
+        function onDisplaysChanged(){displayOptions=hub.displays();voiceOverlay.place()}
+        function onMediaFailed(){
+            if(joined)toggleJoin()
+            notice="Не удалось подключиться к медиасерверу WebRTC. Проверьте доступность UDP."
+        }
         function onDevicesChanged(out,ok){
             const picker=out?outputPicker:device
             picker.model=hub.devices(out)
@@ -1870,7 +1947,7 @@ ApplicationWindow {
                 const s=adminPanel.room
                 roomName.text=s?s.name:""
                 const media=s?.video
-                videoHeight.text=String(media?.Height||1440);videoFPS.text=String(media?.FPS||60);videoMbps.text=String(media?.Mbps||24);idleMinutes.text=String(media?.Idle||0)
+                videoHeight.text=String(media?.Height||1440);videoFPS.text=String(media?.FPS||60);videoMbps.text=String(Math.min(20,media?.Mbps||20));idleMinutes.text=String(media?.Idle||0)
                 const l=s?.storage?.limits
                 maxMB.text=String(l?.MaxMB||100);quotaMB.text=String(l?.QuotaMB||2048)
                 keepDays.text=String(l?.Days||7);keepDepth.text=String(l?.Depth||150)
@@ -2064,8 +2141,8 @@ ApplicationWindow {
                             Field {id:videoHeight;validator:IntValidator {bottom:360;top:1440}}
                             LabelText {text:"Частота, 5–60 FPS"}
                             Field {id:videoFPS;validator:IntValidator {bottom:5;top:60}}
-                            LabelText {text:"Битрейт, 1–24 Мбит/с"}
-                            Field {id:videoMbps;validator:IntValidator {bottom:1;top:24}}
+                            LabelText {text:"Макс. битрейт, 1–20 Мбит/с"}
+                            Field {id:videoMbps;validator:IntValidator {bottom:1;top:20}}
                             LabelText {text:"Отключение при бездействии, мин"}
                             Field {id:idleMinutes;validator:IntValidator {bottom:0;top:1440}}
                         }
@@ -2396,6 +2473,17 @@ ApplicationWindow {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                     visible:soundDialog.tab==="Оверлей";spacing:9
                     RemoteCheck {text:"Показывать участников поверх окон";checked:overlayEnabled;onClicked:{overlayEnabled=checked;hub.option("overlay",checked?1:0)}}
+                    LabelText {text:"Монитор";color:dim}
+                    Picker {
+                        id:overlayMonitor;Layout.fillWidth:true
+                        model:displayOptions.map(s=>s.name)
+                        currentIndex:Math.max(0,displayOptions.findIndex(s=>s.key===chosenDisplay))
+                        onActivated:{
+                            chosenDisplay=displayOptions[currentIndex].key
+                            hub.chooseDisplay(chosenDisplay);voiceOverlay.place()
+                        }
+                    }
+                    LabelText {text:"Положение";color:dim}
                     Picker {
                         Layout.fillWidth:true;model:["Левый край","Правый край","Верхний край","Нижний край"]
                         currentIndex:win.overlayEdge

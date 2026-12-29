@@ -35,14 +35,14 @@ $sums=foreach($name in $names){(Get-FileHash "$dest/$name").Hash.ToLowerInvarian
 [IO.File]::WriteAllText("$dest/SHA256SUMS",($sums -join "`n")+"`n")
 $files=($names+@('SHA256SUMS'))|ForEach-Object {Join-Path $dest $_}
 $stage='remote-web-'+$v+'-'+[guid]::NewGuid().ToString('N')
-ssh $Target "mkdir -m700 $stage"
+ssh -n $Target "mkdir -m700 $stage"
 if($LASTEXITCODE){throw 'staging failed'}
-scp -q @files "${Target}:$stage/"
+scp -B -q @files "${Target}:$stage/"
 if($LASTEXITCODE){throw 'upload failed'}
 ssh -tt $Target "cd $stage && sudo sh ./install-web.sh $NginxConfig"
 if($LASTEXITCODE){throw 'web deployment failed; staging preserved'}
 $expected=(Get-FileHash "$dest/SHA256SUMS").Hash.ToLowerInvariant()
 $verify=[IO.File]::ReadAllText("$PSScriptRoot/verify-upload.sh").Replace([string][char]13,'')
 if($verify.Contains("'")){throw 'Unexpected quote in verification script'}
-ssh $Target "bash -c '$verify' verify $stage $v $expected"
+ssh -n $Target "bash -c '$verify' verify $stage $v $expected"
 if($LASTEXITCODE){throw "Check published archives and staging directory $stage"}

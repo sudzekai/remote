@@ -14,8 +14,17 @@ $release=Join-Path $Work "releases/$v"
 $archive='Remote-Windows-x64.zip'
 if(!$Deploy){
  $stage=Join-Path $Work 'ship/Remote-Windows-x64'
+ $modules=go -C "$root/api" list -deps -f '{{with .Module}}{{.Path}}|{{.Dir}}{{end}}' ./cmd/remote-media | Sort-Object -Unique
+ if($LASTEXITCODE -or !$modules){throw 'Missing media dependencies'}
+ $notices=foreach($module in $modules){
+  $name,$dir=$module.Split('|')
+  if($name -eq 'remote'){continue}
+  $name
+  Get-Content -LiteralPath (Join-Path $dir 'LICENSE') -Raw
+ }
+ $notices | Set-Content "$stage/RemoteMedia-LICENSES.txt" -Encoding utf8
  if((Get-Item "$Work/voice/Remote.exe").VersionInfo.ProductVersion -ne $v){throw 'Version mismatch'}
- Copy-Item "$Work/voice/Remote.exe","$Work/voice/RemoteUpdate.exe","$root/client/README.md","$root/CHANGELOG.md" $stage -Force
+ Copy-Item "$Work/voice/Remote.exe","$Work/voice/RemoteMedia.exe","$Work/voice/RemoteUpdate.exe","$root/client/README.md","$root/CHANGELOG.md" $stage -Force
  if((Test-Path "$stage/Data") -or (Get-ChildItem $stage -Recurse -File -Include *.ini,*.key,*.pem,state.json,*.db,admin-password,*.pdb,remote-api,remote-web)){throw 'Private data in staging'}
  New-Item $release -ItemType Directory -Force | Out-Null
  tar.exe -a -cf "$release/$archive" --exclude Remote-Windows-x64/Remote-Linux-arm64.tar.gz --exclude Remote-Windows-x64/Data -C "$Work/ship" Remote-Windows-x64
@@ -26,6 +35,7 @@ if(!$Deploy){
  $arm=Join-Path $pack "Remote-Linux-arm64"
  New-Item $arm -ItemType Directory | Out-Null
  Copy-Item "$Work/remote-api","$root/api/VERSION","$root/README.md","$root/CHANGELOG.md","$root/LICENSE","$PSScriptRoot/http.conf","$PSScriptRoot/tls.conf","$PSScriptRoot/remote.service","$PSScriptRoot/install.sh" $arm
+ Copy-Item "$stage/RemoteMedia-LICENSES.txt" $arm
  Copy-Item (Join-Path (go env GOROOT) "LICENSE") "$arm/Go-LICENSE.txt"
  tar.exe -czf "$release/Remote-Linux-arm64.tar.gz" -C $pack Remote-Linux-arm64
  if($LASTEXITCODE){throw 'ARM64 packaging failed'}

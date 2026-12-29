@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	w "github.com/pion/webrtc/v4"
 	"golang.org/x/crypto/bcrypt"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"regexp"
+	"remote/internal/rtc"
 	"sort"
 	"strings"
 
@@ -34,6 +36,7 @@ type state struct {
 	History []M
 }
 type request struct {
+	Type, SDP, Session  string
 	Reply               string
 	Rotation            rotation
 	Live, Stills        []string
@@ -53,7 +56,10 @@ type request struct {
 type peer struct {
 	live, once                map[string]bool
 	sendScreen, sendCam, deaf bool
-	screenRate, camRate       meter
+	media                     *rtc.Session
+	mediaID                   string
+	mediaAPI                  *w.API
+	previewUntil              time.Time
 	activeAt                  time.Time
 	*space
 	transfer transfer
@@ -77,7 +83,20 @@ var (
 )
 
 func main() {
+	udp := flag.String("rtc-listen", "0.0.0.0:8785", "WebRTC UDP4 listen address")
+	public := flag.String("rtc-public-ip", os.Getenv("REMOTE_RTC_PUBLIC_IP"), "additional public IPv4 when behind NAT")
 	flag.Parse()
+	conn, err := net.ListenPacket("udp4", *udp)
+	if err != nil {
+		log.Fatal(err)
+	}
+	muxUDP := w.NewICEUDPMux(nil, conn)
+	defer muxUDP.Close()
+	api, err := rtc.API(muxUDP, *public, false)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("WebRTC SFU UDP %s", conn.LocalAddr())
 	if !valid.MatchString(*admin) || !validName(*title) {
 		log.Fatal("invalid configuration")
 	}
@@ -100,6 +119,7 @@ func main() {
 		log.Fatal(e)
 	}
 	defer h.sql.Close()
+	h.mediaAPI = api
 	for _, s := range h.rooms {
 		s.indexFiles()
 	}
@@ -294,7 +314,7 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		fail(msg)
 		return
 	}
-	p := &peer{space: s, Conn: c, out: make(chan []byte, 64), id: q.Login}
+	p := &peer{space: s, mediaAPI: h.mediaAPI, Conn: c, out: make(chan []byte, 64), id: q.Login}
 	s.mu.Lock()
 	if s.deleted || s.db.Users[p.id].Banned || verified != "" && verified != s.db.Users[p.id].Hash {
 		s.mu.Unlock()
@@ -346,6 +366,7 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 			}
 			s.presence()
 		}
+		p.stopMedia()
 		p.transfer.clear()
 		close(p.out)
 	}()
@@ -391,12 +412,7 @@ func (p *peer) handle(b []byte) {
 		p.chunk(b)
 		return
 	}
-	// Media lines: type + encoded payload. Sender identity is supplied by the relay.
-	if b[0] == 'C' || b[0] == 'V' || b[0] == 'A' || b[0] == 'S' {
-		if !p.voice || p.restricted("voice") || ((b[0] == 'A' || b[0] == 'S') && len(b) > 8192) || (b[0] == 'A' && p.mute) || (b[0] == 'C' && !p.camera) || ((b[0] == 'V' || b[0] == 'S') && !p.screen) {
-			return
-		}
-		p.relay(b)
+	if b[0] != '{' {
 		return
 	}
 	var q request
@@ -438,6 +454,15 @@ func (p *peer) handle(b []byte) {
 			}
 		}
 		return
+	case "rtc":
+		p.signalMedia(q)
+		return
+	case "stillDone":
+		for _, id := range q.Stills {
+			delete(p.once, id)
+		}
+		s.demand()
+		return
 	case "watch":
 		p.watch(q)
 		p.send(wire(M{"op": "watching"}))
@@ -461,11 +486,11 @@ func (p *peer) handle(b []byte) {
 	case "mute":
 		p.mute = q.Value
 	case "share":
-		p.screenRate = meter{}
+
 		p.activeAt = time.Now()
 		p.screen = q.Value && p.voice && !p.restricted("screen")
 	case "camera":
-		p.camRate = meter{}
+
 		p.activeAt = time.Now()
 		p.camera = q.Value && p.voice && !p.restricted("camera")
 	case "chat":

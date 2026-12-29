@@ -182,7 +182,7 @@ func (h *catalog) manage(q request) (string, string) {
 	switch q.Op {
 	case "videoLimits":
 		l := q.Video
-		if l.FPS < 5 || l.FPS > 60 || l.Height < 360 || l.Height > 1440 || l.Mbps < 1 || l.Mbps > 24 || l.Idle < 0 || l.Idle > 1440 {
+		if l.FPS < 5 || l.FPS > 60 || l.Height < 360 || l.Height > 1440 || l.Mbps < 1 || l.Mbps > 20 || l.Idle < 0 || l.Idle > 1440 {
 			return id, "Проверьте ограничения трансляции"
 		}
 		old := s.db.Policy.Video
@@ -192,8 +192,7 @@ func (h *catalog) manage(q request) (string, string) {
 			return id, failed
 		}
 		for _, p := range s.online {
-			p.camRate = meter{}
-			p.screenRate = meter{}
+
 			p.activeAt = time.Now()
 		}
 		s.presence()
