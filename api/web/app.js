@@ -183,10 +183,30 @@ form.onsubmit = async (e) => {
     $('submit').disabled = false
   }
 }
+function fillAvatar(node, name, data) {
+  node.textContent = Array.from(name || '?')[0].toUpperCase()
+  if (!data) return
+  const image = el('img')
+  image.alt = ''
+  image.src = 'data:image/jpeg;base64,' + data
+  node.append(image)
+}
+function renderServer() {
+  $('server').textContent = state.name
+  $('server').title = state.name
+  $('menu').setAttribute('aria-label', 'Меню сервера «' + state.name + '»')
+  for (const icon of document.querySelectorAll('.serverIcon')) {
+    fillAvatar(icon, state.name, state.icon)
+  }
+  const banner = $('serverBanner')
+  banner.hidden = !state.banner
+  if (state.banner) banner.src = 'data:image/jpeg;base64,' + state.banner
+  else banner.removeAttribute('src')
+}
 function display() {
   $('gate').hidden = true
   $('room').hidden = false
-  $('server').textContent = state.name
+  renderServer()
   members()
   history()
 }
@@ -298,14 +318,10 @@ function color(p) {
   return colors[(p?.colorIndex || 1) - 1] || colors[0]
 }
 function avatar(p, active = false) {
-  const a = el('div', 'avatar' + (active ? ' online' : ''), p.name?.[0]?.toUpperCase() || '?')
+  const a = el('div', 'avatar' + (active ? ' online' : ''))
   a.style.color = color(p)
   const src = Object.hasOwn(state.avatars, p.id) && state.avatars[p.id]
-  if (src) {
-    const img = el('img')
-    img.src = 'data:image/jpeg;base64,' + src
-    a.replaceChildren(img)
-  }
+  fillAvatar(a, p.name, src)
   return a
 }
 function row(p, active, voice = false) {
@@ -637,13 +653,20 @@ function event(m) {
         )
       state.list = m.list
       state.away = m.offlineMembers || []
-      state.name = m.name
-      $('server').textContent = m.name
+      if (state.name !== m.name) {
+        state.name = m.name
+        renderServer()
+      }
       members()
       audio.people(state.me, m.list)
       if (first) history()
       break
     }
+    case 'appearance':
+      state.icon = m.icon || ''
+      state.banner = m.banner || ''
+      renderServer()
+      break
     case 'avatar':
       Object.defineProperty(state.avatars, m.id, { value: m.data, enumerable: true, configurable: true })
       clearTimeout(repaint)

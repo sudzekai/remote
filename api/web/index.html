@@ -77,7 +77,13 @@
           <span class="brand"><img src="remote.svg" alt="" />Remote</span
           ><button class="mobile close">×</button>
         </header>
-        <h2 id="server"></h2>
+        <div id="serverCard">
+          <img id="serverBanner" alt="" hidden />
+          <div class="serverIdentity">
+            <div class="avatar serverIcon"></div>
+            <h2 id="server"></h2>
+          </div>
+        </div>
         <button class="channel close"><i>&#xf24b;</i>Общий чат</button>
         <h3>Голосовой канал</h3>
         <div id="speakers"></div>
@@ -88,8 +94,10 @@
       </aside>
       <main id="chat">
         <header>
-          <button class="mobile" id="menu" aria-label="Меню"><i>&#xf479;</i></button
-          ><strong>Общий чат</strong>
+          <button class="mobile" id="menu" aria-label="Меню сервера">
+            <span class="avatar serverIcon"></span>
+          </button>
+          <strong>Общий чат</strong>
           <button id="find" aria-label="Поиск"><i>&#xf52a;</i></button>
           <button id="members" class="narrow" aria-label="Участники"><i>&#xf4d0;</i></button>
           <button id="call" class="mobile" aria-label="Голосовой канал"><i>&#xf5c1;</i></button>
