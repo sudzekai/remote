@@ -167,6 +167,13 @@
           <button id="listen" class="primary">Послушать себя</button>
           <p id="micHint" class="muted"></p>
         </div>
+        <details id="effects">
+          <summary>Сигналы голосового чата</summary>
+          <label>Громкость сигналов<output id="effectPercent" for="effectVolume"></output>
+            <input id="effectVolume" type="range" min="0" max="100" />
+          </label>
+        </details>
+        <label class="check">Новогоднее оформление<input type="checkbox" id="winterDecor" /></label>
       </section>
       <section id="profilePanel">
         <label>Никнейм<input id="nickname" minlength="2" maxlength="32" /></label

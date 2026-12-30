@@ -1,3 +1,4 @@
+import { play, prepareAudio, presence } from './winter.js'
 import { microphone } from './mic.js'
 const $ = (id) => document.getElementById(id)
 export function voice(send, info) {
@@ -22,6 +23,7 @@ export function voice(send, info) {
     mic.close()
     if (!call) return
     const c = call
+    c.peers = null
     call = null
     clearTimeout(c.timer)
     c.pc.close()
@@ -46,11 +48,14 @@ export function voice(send, info) {
   }
   $('mic').onclick = () => {
     muted = !muted
+    play(muted ? 2 : 3)
     localStorage.micMuted = muted ? '1' : '0'
     mute()
   }
   $('deaf').onclick = () => {
     deaf = !deaf
+    if (call) call.deaf = deaf
+    play(deaf ? 4 : 5)
     localStorage.deaf = deaf ? '1' : '0'
     send('deaf', { value: deaf })
     mute()
@@ -76,7 +81,9 @@ export function voice(send, info) {
       info('Для звонков нужен браузер с WebRTC и HTTPS')
       return
     }
+    prepareAudio()
     const c = (call = {
+      deaf,
       id: crypto.randomUUID(),
       pc: new RTCPeerConnection({ bundlePolicy: 'max-bundle' }),
       remote: new Set(),
@@ -149,6 +156,7 @@ export function voice(send, info) {
         return
       }
       call.confirmed = true
+      presence(call, me, list, deaf)
     },
     async handle(m) {
       const c = call

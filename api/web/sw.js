@@ -1,10 +1,11 @@
-const cache = 'remote-shell-2.9.1'
+const cache = 'remote-shell-2.9.2'
 const files = [
   './',
   'web.css',
   'app.js',
   'attachments.js',
   'voice.js',
+  'winter.js',
   'mic.js',
   'gate.js',
   'cache.js',

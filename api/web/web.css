@@ -1166,3 +1166,98 @@ article audio {
     max-width: 52%;
   }
 }
+
+:where(#gate, #room aside, #chat) {
+  position: relative;
+}
+:where(#gate, #room aside, #chat, #settings) {
+  isolation: isolate;
+}
+.snowfall {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.winter .snowfall {
+  display: block;
+}
+.snowfall span {
+  position: absolute;
+  top: -8px;
+  border-radius: 50%;
+  background: #e2f5ff;
+  animation: drift linear infinite;
+}
+@keyframes drift {
+  0% {
+    transform: translate(0, 0);
+  }
+  30% {
+    transform: translate(10px, 31dvh);
+  }
+  65% {
+    transform: translate(-9px, 66dvh);
+  }
+  100% {
+    transform: translate(4px, 102dvh);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .snowfall span {
+    animation-play-state: paused;
+  }
+}
+:where(button:not(.person)) {
+  position: relative;
+}
+.winter :is(button:not(.person), .avatar, #serverCard, #composer)::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
+  inset: -4px 0 auto;
+  height: 9px;
+  background: var(--snow-path, none) var(--snow-x) top / var(--snow-w) 100% no-repeat;
+}
+.winter :is(.avatar, #serverCard)::before {
+  top: -2px;
+  height: 7px;
+}
+.winter #serverCard::before {
+  height: 13px;
+}
+.winter #composer {
+  position: relative;
+}
+.winter :is(select, input:not([type='checkbox'], [type='range'], [type='file'])) {
+  background-image: var(--snow-path);
+  background-position: var(--snow-x) -3px;
+  background-repeat: no-repeat;
+  background-size: var(--snow-w) 9px;
+}
+#effects {
+  margin-top: 16px;
+}
+#effects summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.effectChoice {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 38%) 36px;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  margin: 9px 0;
+}
+#effects .effectChoice select,
+#effects .effectChoice button {
+  margin: 0;
+  padding: 7px 4px;
+  min-height: 36px;
+  font-size: 12px;
+}

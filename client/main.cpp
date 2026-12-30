@@ -514,6 +514,14 @@ public:
         else{changed(j);pump(true);}
     }
     Q_INVOKABLE void openDownloads(){QDir().mkpath(destination());QDesktopServices::openUrl(QUrl::fromLocalFile(destination()));}
+    Q_INVOKABLE void previewCue(int event){
+        alerts.setMaster(sound("master",100));
+        alerts.selectOutput(outputs.value(savedDevice(true)-1));
+        if(alerts.join()){alerts.cue(event,true);endAlert.start(650);}
+    }
+    Q_INVOKABLE void micFeedback(bool muted){
+        if(joined)audio.cue(muted?Audio::Mute:Audio::Unmute);
+    }
     Q_INVOKABLE void messageSound(bool mention){
         if(joined){audio.messageCue(mention);return;}
         if(sound("headphonesMuted",0)||!sound("master",100)||endAlert.isActive())return;
@@ -727,7 +735,9 @@ public:
         return (index>0?inputs.value(index-1):QMediaDevices::defaultAudioInput()).description().contains("Krisp",Qt::CaseInsensitive);
     }
     Q_INVOKABLE void deafen(bool muted){
-        audio.deafen(muted);send({{"op","deaf"},{"value",muted}});
+        audio.deafen(muted);
+        if(joined)previewCue(muted?Audio::Deaf:Audio::Undeaf);
+        send({{"op","deaf"},{"value",muted}});
         if(muted)send({{"op","mute"},{"value",true}});
     }
     Q_INVOKABLE bool join(bool on,bool mutedOutput){

@@ -81,14 +81,43 @@ class Audio : public QObject {
     static QAudioFormat format(int n){
         QAudioFormat f;f.setSampleRate(48000);f.setChannelCount(n);f.setSampleFormat(QAudioFormat::Int16);return f;
     }
-    void chime(bool entering){
-        tone.clear();
-        double phase=0;
-        for(int i=0;i<8500;i++){
-            double t=i/8500.;
-            phase+=6.28318530718*(entering?480+510*t:940-490*t)/48000.;
-            tone.push_back(short(4800*std::sin(phase)*std::min(t*30,1.)*std::pow(1-t,1.8)));
+    struct State { bool mute,deaf; quint64 since,revision; };
+    QHash<QString,State> states;
+    quint64 revision=0;
+    bool inVoice=false;
+    // One-shot UI sounds, 48 kHz mono. Bells use inharmonic partials and a short second strike.
+    static short sample(int event,bool festive,int i,int count,double &phase){
+        constexpr double tau=6.283185307179586;
+        constexpr double start[]={480,940,410,870,660,880,690,440,530,350};
+        constexpr double finish[]={990,450,800,1120,660,1100,440,690,350,530};
+        const double t=i/48000.,x=double(i)/count;
+        if(festive){
+            auto bell=[&](double time,double frequency){
+                if(time<0)return 0.;
+                const double angle=tau*frequency*1.52*time;
+                const double attack=std::min(1.,time*480);
+                return attack*(std::sin(angle)*std::exp(-14*time)
+                   +.34*std::sin(2.71*angle)*std::exp(-24*time)
+                   +.16*std::sin(4.16*angle)*std::exp(-39*time)
+                   +.12*std::sin(1.007*angle)*std::exp(-19*time));
+            };
+            const double delay=event>=8?.105:.073;
+            return short(4100*std::min(1.,(1-x)*12)*(bell(t,start[event])+
+                (event==4?0.:.82*bell(t-delay,finish[event]))));
         }
+        if(event<=1){
+            phase+=tau*(start[event]+(finish[event]-start[event])*x)/48000.;
+            return short(4800*std::sin(phase)*std::min(x*30,1.)*std::pow(1-x,1.8));
+        }
+        if(event==4||event==5){
+            phase=tau*t*start[event];
+            return short(4900*std::min(1.,t*140)*std::exp(-22*t)*(1-x)*(std::sin(phase)+.18*std::sin(phase*2.03)));
+        }
+        const bool pair=event==3||event>=8;
+        const double u=pair?std::fmod(2*x,1.):x;
+        phase+=tau*(start[event]+(finish[event]-start[event])*(pair?double(x>=.5):x))/48000.;
+        if(event<=3)return short(4900*std::min(u*18,1.)*std::pow(1-u,1.35)*(std::sin(phase)+.12*std::sin(phase*2)));
+        return short(4800*std::min(u*30,1.)*std::pow(1-u,1.65)*(std::sin(phase)+.1*std::sin(phase*2)));
     }
     void render(short *pcm){
             std::array<float,480> mix{};
@@ -174,40 +203,62 @@ public:
     void identity(QString server,QString user){
         space="volume/"+QString((server+"|"+user).toUtf8().toHex())+"/";me=user;
     }
-    void messageCue(bool mention){
-        if(!active||deaf||master==0||!tone.empty())return;
-        const int length=mention?11040:7680;
-        for(int i=0;i<length;++i){
-            const double t=i/48000.,phase=6.283185307*t*(mention?880:660);
-            const double envelope=std::min(1.,t*140)*std::exp(-22*t)*(1.-double(i)/length);
-            tone.push_back(short(4900*envelope*(std::sin(phase)+.18*std::sin(phase*2.03))));
-        }
-    }
-    void streamCue(bool camera){
-        if(!active||deaf||master==0||tone.size()>18000)return;
-        // Two soft pulses for the camera, a rising sweep for screen sharing.
-        const int count=camera?9600:12000;
+    enum Event { Enter, Exit, Screen, Camera, Message, Mention, Mute, Unmute, Deaf, Undeaf };
+    void cue(int event,bool preview=false){
+        if(!active||deaf||master==0||event<0||event>Undeaf)return;
+        const float volume=std::clamp(prefs.value("sound/effectVolume",70).toInt(),0,100)/100.f;
+        if(preview)tone.clear();
+        if(!volume)return;
+        const bool festive=prefs.value("sound/winterCue"+QString::number(event),1).toInt()!=0;
+        constexpr int lengths[]={8500,8500,12000,9600,7680,11040,6500,6500,9100,9100};
+        const int count=festive?16320:lengths[event];
+        if(tone.size()<static_cast<size_t>(count))tone.resize(count);
         double phase=0;
         for(int i=0;i<count;i++){
-            const double t=double(i)/count;
-            const double x=camera?std::fmod(t*2,1.):t;
-            const double hz=camera?(t<.5?870.:1120.):410.+390.*t;
-            phase+=6.28318530718*hz/48000.;
-            double envelope=std::min(1.,x*18.)*std::pow(1.-x,1.35);
-            tone.push_back(short(4900*envelope*(std::sin(phase)+.12*std::sin(2*phase))));
+            int v=tone[i]+int(volume*sample(event,festive,i,count,phase));
+            tone[i]=short(std::clamp(v,-14500,14500));
         }
     }
+    void messageCue(bool mention){cue(mention?Mention:Message);}
+    void streamCue(bool camera){cue(camera?Camera:Screen);}
     void presence(const QVariantList &list){
         QSet<QString> next;
+        QHash<QString,State> updated;
+        const auto now=GetTickCount64();
+        bool here=false;
         for(auto &entry:list){
             auto p=entry.toMap();auto id=p["id"].toString();
-            if(p["voice"].toBool()&&id!=me)next.insert(id);
+            if(!p["voice"].toBool())continue;
+            if(id==me){here=true;continue;}
+            next.insert(id);
+            State state{p["mute"].toBool(),p["deaf"].toBool(),now,++revision};
+            if(states.contains(id)){
+                auto old=states.value(id);
+                state.since=old.since;
+                if(old.mute==state.mute&&old.deaf==state.deaf)state.revision=old.revision;
+            }
+            updated.insert(id,state);
         }
-        if(active){
-            if(!(next-callers).empty())chime(true);
-            else if(!(callers-next).empty())chime(false);
+        if(active&&inVoice&&here){
+            if(!(next-callers).empty())cue(Enter);
+            if(!(callers-next).empty())cue(Exit);
+            for(auto it=updated.begin();it!=updated.end();++it){
+                const auto id=it.key();const auto current=it.value();
+                if(!states.contains(id))continue;
+                const auto old=states.value(id);
+                if(old.deaf!=current.deaf){
+                    cue(current.deaf?Deaf:Undeaf);
+                    // Headphone changes also cause a separate microphone snapshot.
+                    it.value().since=now;
+                }else if(!current.deaf&&old.mute!=current.mute&&now-current.since>240){
+                    QTimer::singleShot(110,this,[this,id,current]{
+                        if(inVoice&&states.contains(id)&&states.value(id).revision==current.revision)
+                            cue(current.mute?Mute:Unmute);
+                    });
+                }
+            }
         }
-        callers=next;
+        inVoice=here;states=std::move(updated);callers=next;
         std::erase_if(players,[&](auto &v){return !callers.contains(v.first.mid(1));});
     }
     void receive(QString id,QByteArray bytes){
@@ -251,7 +302,7 @@ public:
         deaf=muted;
         lookahead.fill(0);
         if(output)output->setVolume(muted?0.f:1.f);
-        if(muted)stopMic();
+        if(muted){tone.clear();stopMic();}
     }
     void setInputLevels(int percent,int db){
         micGain=std::clamp(percent,0,300)/100.f;threshold=std::clamp(db,-70,0);
@@ -277,7 +328,7 @@ public:
         active=true;tick.start(5);pump();return true;
     }
     void leave(){
-        active=false;deaf=false;tick.stop();stopMic();stopDesktop();speaker=nullptr;
+        active=false;inVoice=false;states.clear();deaf=false;tick.stop();stopMic();stopDesktop();speaker=nullptr;
         lookahead.fill(0);limiter=previousLimit=1;
         if(output)output->stop();output.reset();players.clear();tone.clear();speaking.clear();
     }

@@ -45,6 +45,7 @@ ApplicationWindow {
         if(!joined||deaf)return
         notice=""
         updateMic(!micOn)
+        if(micMuted!==!micOn)hub.micFeedback(!micOn)
         micMuted=!micOn
         hub.option("micMuted",micMuted?1:0)
     }
@@ -60,6 +61,66 @@ ApplicationWindow {
     function toggleShare(){
         if(presenting){hub.stopShare();return}
         shareDialog.screens=true;shareDialog.open();shareDialog.refresh()
+    }
+    property bool winter:hub.sound("winterDecor",1)!==0
+    readonly property color snowColor:dark?"#e2f5ff":"#b3d4ed"
+    component SnowCap: Canvas {
+        id:cap
+        property bool raised:false
+        readonly property real seed:Math.random()
+        readonly property real span:.4+.46*Math.random()
+        readonly property real offset:Math.random()
+        readonly property color frost:win.snowColor
+        width:Math.max(1,parent.width*span)
+        height:Math.max(3,Math.min(raised?12:8,parent.height*.18))
+        x:(parent.width-width)*(.18+.64*offset)
+        y:raised?-height*.1:-height*.40
+        z:4;visible:win.winter;enabled:false
+        opacity:win.dark?.69:.88
+        onFrostChanged:requestPaint()
+        onVisibleChanged:if(visible)requestPaint()
+        onWidthChanged:requestPaint()
+        onHeightChanged:requestPaint()
+        onPaint:{
+            const c=getContext("2d")
+            c.reset()
+            const bumps=Math.max(2,Math.min(11,Math.ceil(width/22)))
+            const step=width/bumps
+            c.beginPath();c.moveTo(0,height*.68)
+            for(let i=0;i<bumps;i++){
+                const v=Math.sin(i*9.72+seed*91)
+                const x=(i+.48+.12*v)*step
+                const y=height*(.18+.14*v)
+                c.quadraticCurveTo(i*step+step*.18,y,x,y)
+                c.quadraticCurveTo((i+.83)*step,y,(i+1)*step,height*(i===bumps-1?.68:.33+.12*v))
+            }
+            for(let i=bumps-1;i>=0;i--){
+                const v=Math.cos(i*13.8+seed*53)
+                c.quadraticCurveTo((i+.6)*step,height*(.76+.18*v),i*step,height*(.64+.05*v))
+            }
+            c.closePath();c.fillStyle=frost;c.fill()
+        }
+    }
+    component Snowfall: Item {
+        id:sky
+        anchors.fill:parent;anchors.margins:5;clip:true;enabled:false
+        visible:win.winter&&win.visible&&!win.videoFull&&win.visibility!==Window.Minimized
+        Repeater {
+            model:sky.visible?Math.min(82,Math.ceil(sky.width*sky.height/11700)):0
+            Rectangle {
+                id:flake
+                readonly property real scaleFactor:Math.random()
+                readonly property real origin:Math.random()
+                readonly property real phase:Math.random()
+                property real pass:0
+                readonly property real progress:(pass+phase)%1
+                width:1.55+scaleFactor*2.7;height:width;radius:width/2
+                color:win.snowColor;opacity:(win.dark?.18:.34)+.24*scaleFactor
+                x:origin*sky.width+12*Math.sin(progress*11+phase*23)
+                y:progress*(sky.height+12)-6
+                NumberAnimation on pass {from:0;to:1;duration:Math.round(1000*sky.height/(20+flake.scaleFactor*29))+1800;loops:Animation.Infinite}
+            }
+        }
     }
     component ToolIcon: Button {
         id:tool
@@ -83,6 +144,7 @@ ApplicationWindow {
         ToolTip.text:hint
         HoverHandler {cursorShape:tool.enabled?Qt.PointingHandCursor:Qt.ArrowCursor}
         background:Rectangle {
+            SnowCap {}
             radius:Math.min(12,width*.28)
             border.width:tool.visualFocus?2:0;border.color:win.accent
             color:tool.active?(tool.down?Qt.darker(win.brandColor,1.15):tool.hovered?Qt.lighter(win.brandColor,1.15):win.brandColor)
@@ -183,7 +245,7 @@ ApplicationWindow {
     }
     Popup {
         id:camDialog;modal:true;width:422;padding:20;anchors.centerIn:Overlay.overlay
-        background:Rectangle {radius:18;color:surface;border.color:line}
+        background:Rectangle {radius:18;color:surface;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:13
             LabelText {text:"Веб-камера";font.pixelSize:21;font.bold:true}
@@ -275,7 +337,7 @@ ApplicationWindow {
         implicitHeight:39
         font.pixelSize:14
         contentItem:LabelText { text:parent.displayText;verticalAlignment:Text.AlignVCenter;leftPadding:7;rightPadding:20 }
-        background:Rectangle {color:input;border.color:line;radius:8}
+        background:Rectangle {color:input;border.color:line;radius:8;SnowCap {}}
     }
     component RemoteCheck:CheckBox {
         id:box;spacing:9;padding:4;hoverEnabled:true
@@ -346,7 +408,7 @@ ApplicationWindow {
                 shareDialog.pictures=next
             }
         }
-        background:Rectangle{color:surface;radius:18;border.color:line}
+        background:Rectangle{color:surface;radius:18;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:13
             RowLayout {
@@ -434,7 +496,7 @@ ApplicationWindow {
     }
     Popup {
         id:updateDialog;anchors.centerIn:Overlay.overlay;modal:true;width:Math.min(win.width-40,820);height:Math.min(win.height-40,720);padding:26
-        background:Rectangle {color:surface;radius:16;border.color:line}
+        background:Rectangle {color:surface;radius:16;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:16
             LabelText {text:"Remote  "+updates.version;font.pixelSize:21;font.bold:true}
@@ -536,6 +598,7 @@ ApplicationWindow {
     }
     component ServerHeader: Rectangle {
         id:headerCard
+        SnowCap {raised:true}
         required property string title
         required property string logo
         required property string banner
@@ -560,6 +623,7 @@ ApplicationWindow {
             anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:12;spacing:10
             Rectangle {
                 Layout.preferredWidth:44;Layout.preferredHeight:44;radius:13;color:win.brandColor
+        SnowCap {raised:true}
                 LabelText {anchors.centerIn:parent;visible:!headerCard.logo;text:headerCard.title.slice(0,1).toUpperCase();font.pixelSize:21;font.bold:true;color:"white"}
                 Image {anchors.fill:parent;source:headerCard.logo;mipmap:true}
             }
@@ -569,6 +633,7 @@ ApplicationWindow {
     component ServerBadge: Rectangle {
         required property var entry
         width:42;height:42;radius:12;color:Qt.alpha(win.accent,0.17)
+        SnowCap {raised:true}
         LabelText {anchors.centerIn:parent;visible:!parent.entry.icon;text:(parent.entry.name||"?").slice(0,1).toUpperCase();font.pixelSize:19;color:accent;font.bold:true}
         Image {anchors.fill:parent;source:parent.entry.icon?hub.roundAvatar(parent.entry.icon):"";mipmap:true}
     }
@@ -587,6 +652,7 @@ ApplicationWindow {
         property bool highlight:true
         property int initialSize:14
         color:tint;radius:width*.28;clip:true
+        SnowCap {raised:true}
         Rectangle {anchors.fill:parent;z:2;visible:parent.highlight&&joined&&speakers.includes(parent.uid)
             border.color:positive;border.width:3;radius:parent.radius;color:"transparent"}
         LabelText {visible:!avatars[parent.uid];anchors.centerIn:parent;text:parent.nick.slice(0,1).toUpperCase();font.pixelSize:parent.initialSize;font.bold:true;color:nickColor(parent.uid)}
@@ -627,7 +693,7 @@ ApplicationWindow {
             file=f;x=Math.max(6,Math.min(pos.x,win.width-width-6))
             y=Math.max(6,Math.min(pos.y,win.height-implicitHeight-6));open()
         }
-        background:Rectangle {color:surface;border.color:line;radius:13}
+        background:Rectangle {color:surface;border.color:line;radius:13;Snowfall {}}
         contentItem:Action {text:"Сохранить как…";onClicked:{mediaMenu.close();hub.fetchFile(mediaMenu.file,"save")}}
     }
     component Cover:Image {
@@ -744,6 +810,7 @@ ApplicationWindow {
             color: a.main ? "white" : a.danger ? negative : ink
         }
         background: Rectangle {
+            SnowCap {}
             radius: 10
             color: a.main ? (a.hovered ? Qt.lighter(win.brandColor,1.15) : win.brandColor) : a.hovered ? win.hover : tint
         }
@@ -754,7 +821,7 @@ ApplicationWindow {
         implicitHeight: 46; Layout.fillWidth: true; leftPadding: 14
         color: ink; selectionColor: win.brandColor; placeholderTextColor: dim
         font.pixelSize: 15; selectByMouse: true
-        background: Rectangle { radius: 10; color: win.input; border.color: f.activeFocus ? accent : line }
+        background: Rectangle { radius: 10; color: win.input; border.color: f.activeFocus ? accent : line;SnowCap {} }
     }
     function choose(i) {
         selected=i
@@ -798,7 +865,7 @@ ApplicationWindow {
     }
     Drawer {
         id:serverDrawer;width:350;height:win.height;edge:Qt.LeftEdge;interactive:connected&&!videoFull&&!adminPanel.visible
-        background:Rectangle {color:surface}
+        background:Rectangle {color:surface;Snowfall {}}
         ColumnLayout {
             anchors.fill:parent;anchors.margins:20;spacing:14
             LabelText {text:"Мои серверы";font.pixelSize:23;font.bold:true}
@@ -829,7 +896,7 @@ ApplicationWindow {
     }
     Popup {
         id:removeConfirm;property int idx:-1;modal:true;anchors.centerIn:Overlay.overlay;padding:20
-        background:Rectangle {radius:14;color:surface}
+        background:Rectangle {radius:14;color:surface;Snowfall {}}
         contentItem:ColumnLayout{
             LabelText {text:"Удалить сервер из списка и забыть вход?"}
             RowLayout {
@@ -1142,6 +1209,7 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: parent; visible: !connected
         color:win.color
+            Snowfall {}
         RowLayout {
             anchors.centerIn: parent; width: Math.min(960,win.width-70); spacing: 76
             ColumnLayout {
@@ -1174,6 +1242,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 470;Layout.fillWidth:true; implicitHeight:form.implicitHeight+56
                 radius:22;color:surface;border.color:line
+            Snowfall {}
                 ColumnLayout {
                     id:form;anchors.fill:parent;anchors.margins:28;spacing:registerMode?6:10;enabled:!busy
                     RowLayout {
@@ -1212,6 +1281,7 @@ ApplicationWindow {
         anchors.fill:parent;anchors.margins:expanded?0:14;spacing:12;visible:connected
         Rectangle {
             visible:!expanded;Layout.preferredWidth:238;Layout.fillHeight:true;color:surface;radius:16
+            Snowfall {}
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:16;spacing:14
                 ServerHeader {
@@ -1233,7 +1303,7 @@ ApplicationWindow {
                     contentItem:LabelText {text:"ГОЛОСОВОЙ ЧАТ   |   "+voicePeople.length;color:voiceSpace?accent:dim;font.pixelSize:12;font.bold:true
                         LabelText {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.family:bootstrap.name;text:"\uf285";color:parent.color}
                     }
-                    background:Rectangle {radius:9;color:parent.hovered?tint:"transparent"}
+                    background:Rectangle {radius:9;color:parent.hovered?tint:"transparent";SnowCap {}}
                     onClicked:openVoice()
                 }
                 Rectangle {
@@ -1327,7 +1397,7 @@ ApplicationWindow {
                                 }
                             }
                             ToolIcon {
-                                voiceControl:true;objectName:"noiseButton";Layout.fillWidth:joined
+                                voiceControl:true;visible:joined;objectName:"noiseButton";Layout.fillWidth:true
                                 enabled:!krisp;glyph:"\uf57c";active:rn&&!krisp;hint:"Шумоподавление RNNoise"
                                 onClicked:{rn=!rn;hub.noise(rn);if(micOn)updateMic(true)}
                             }
@@ -1354,7 +1424,7 @@ ApplicationWindow {
                     Layout.fillWidth:true;implicitHeight:60;padding:9;hoverEnabled:true
                     readonly property string nickname:people.find(p=>p.id===me)?.name||me
                     Accessible.name:"Настройки аккаунта · "+nickname
-                    background:Rectangle {radius:13;color:accountCard.hovered?tint:input;border.color:accountCard.activeFocus?accent:line}
+                    background:Rectangle {radius:13;color:accountCard.hovered?tint:input;border.color:accountCard.activeFocus?accent:line;SnowCap {}}
                     contentItem:RowLayout {
                         spacing:10
                         Photo {uid:me;nick:accountCard.nickname;Layout.preferredWidth:38;Layout.preferredHeight:38}
@@ -1383,6 +1453,7 @@ ApplicationWindow {
                 TapHandler {onTapped:notice=""}
             }
             color:videoFull?"black":surface;radius:videoFull?0:16
+            Snowfall {}
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:videoFull?0:16;spacing:12
                 RowLayout {
@@ -1680,7 +1751,7 @@ ApplicationWindow {
                         wrapMode:TextEdit.Wrap;selectByMouse:true;font.pixelSize:15
                         color:ink;selectionColor:win.brandColor;placeholderTextColor:dim
                         padding:12;leftPadding:14
-                        background:Rectangle {radius:10;color:win.input;border.color:composer.activeFocus?accent:line}
+                        background:Rectangle {radius:10;color:win.input;border.color:composer.activeFocus?accent:line;SnowCap {}}
                         onPressed: { forceActiveFocus() }
                         function decorate(mark){
                             const start=selectionStart,end=selectionEnd
@@ -1733,6 +1804,7 @@ ApplicationWindow {
         }
         Rectangle {
             visible:!expanded;Layout.preferredWidth:Math.min(282,win.width*.238);Layout.fillHeight:true;color:surface;radius:16
+            Snowfall {}
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:16;spacing:12
                 RowLayout {
@@ -1804,7 +1876,7 @@ ApplicationWindow {
             close()
             if(admin&&who.id&&who.id!==me&&!who.creator)hub.send({op:op,target:targetId,value:value})
         }
-        background:Rectangle {color:surface;radius:15;border.color:line}
+        background:Rectangle {color:surface;radius:15;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:7
             LabelText {text:memberMenu.who.name||memberMenu.targetId;Layout.fillWidth:true;font.bold:true;color:nickColor(memberMenu.targetId)}
@@ -1826,7 +1898,7 @@ ApplicationWindow {
     Popup {
         id:limitDialog;modal:true;width:510;anchors.centerIn:Overlay.overlay;padding:22
         property string uid:""
-        background:Rectangle {color:surface;radius:18;border.color:line}
+        background:Rectangle {color:surface;radius:18;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:13
             LabelText {text:"Ограничения · @"+limitDialog.uid;font.pixelSize:20;font.bold:true;Layout.fillWidth:true}
@@ -1862,7 +1934,7 @@ ApplicationWindow {
         property string problem:""
         function ask(op,k){operation=op;key=k;problem="";verifyDelete.clear();open()}
         onClosed:verifyDelete.clear()
-        background:Rectangle {color:surface;radius:18;border.color:line}
+        background:Rectangle {color:surface;radius:18;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:14
             LabelText {text:deleteDialog.operation==="deleteMessage"?"Удалить сообщение?":"Удалить аккаунт @"+deleteDialog.key+"?";font.pixelSize:19;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
@@ -2054,6 +2126,7 @@ ApplicationWindow {
             spacing:14
             Rectangle {
                 Layout.preferredWidth:252;Layout.fillHeight:true;color:surface;radius:18
+            Snowfall {}
                 ColumnLayout {
                     anchors.fill:parent;anchors.margins:12;spacing:8
                     Rectangle {
@@ -2096,6 +2169,7 @@ ApplicationWindow {
             }
             Rectangle {
                 Layout.fillWidth:true;Layout.fillHeight:true;color:surface;radius:18
+            Snowfall {}
                 ColumnLayout {
                     anchors.fill:parent;anchors.margins:24;spacing:16
             Item {
@@ -2323,7 +2397,7 @@ ApplicationWindow {
         Popup {
             id:confirmAdmin;anchors.centerIn:Overlay.overlay;width:440;modal:true;padding:22
             onClosed:confirmText.clear()
-            background:Rectangle {radius:16;color:surface;border.color:line}
+            background:Rectangle {radius:16;color:surface;border.color:line;Snowfall {}}
             contentItem:ColumnLayout {
                 spacing:14
                 LabelText {text:adminPanel.action==="reset"?"Новый пароль профиля @"+adminPanel.target:
@@ -2375,13 +2449,13 @@ ApplicationWindow {
             running:soundDialog.testing;interval:40;repeat:true
             onTriggered:soundDialog.peak=Math.min(1,Math.max(0,1+20*Math.log10(Math.max(hub.testLevel(),0.00001))/70))
         }
-        background:Rectangle {color:surface;radius:16;border.color:line}
+        background:Rectangle {color:surface;radius:16;border.color:line;Snowfall {}}
         contentItem:Item {
             ColumnLayout {
                 id:settingsNav;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:176;spacing:7
                 LabelText {text:"Настройки";font.bold:true;font.pixelSize:22;Layout.bottomMargin:12}
                 Repeater {
-                    model:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Оформление","Загрузки"].concat(admin?["Модерация"]:[]):["Звук","Горячие клавиши","Оверлей","Уведомления","Оформление"]
+                    model:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление","Загрузки"].concat(admin?["Модерация"]:[]):["Звук","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление"]
                     Action {text:modelData;Layout.fillWidth:true;main:soundDialog.tab===text;onClicked:soundDialog.tab=text}
                 }
                 Item {Layout.fillHeight:true}
@@ -2607,6 +2681,33 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
+                    visible:soundDialog.tab==="Сигналы";spacing:8
+                    RowLayout {
+                        Layout.fillWidth:true
+                        LabelText {text:"Громкость сигналов"}
+                        Level {id:effectVolume;Layout.fillWidth:true;from:0;to:100;stepSize:1
+                            value:hub.sound("effectVolume",70)
+                            onMoved:hub.option("effectVolume",Math.round(value))}
+                        LabelText {text:Math.round(effectVolume.value)+" %";Layout.preferredWidth:50}
+                    }
+                    Repeater {
+                        model:["Вход в голосовой чат","Выход из голосового чата","Демонстрация экрана","Камера","Сообщение","Упоминание","Микрофон выключен","Микрофон включён","Наушники выключены","Наушники включены"]
+                        RowLayout {
+                            id:effectRow
+                            required property int index
+                            required property string modelData
+                            Layout.fillWidth:true;spacing:9
+                            LabelText {text:effectRow.modelData;Layout.fillWidth:true}
+                            Picker {Layout.preferredWidth:168;model:["Обычный","Новогодний"]
+                                currentIndex:hub.sound("winterCue"+effectRow.index,1)
+                                onActivated:hub.option("winterCue"+effectRow.index,currentIndex)}
+                            ToolIcon {glyph:"\uf4f4";hint:"Прослушать · "+effectRow.modelData
+                                onClicked:hub.previewCue(effectRow.index)}
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                     visible:soundDialog.tab==="Уведомления";spacing:9
                     LabelText {text:"Всплывающие уведомления Remote";font.bold:true}
                     Picker {Layout.fillWidth:true;model:["Отключены","Только упоминания","Все сообщения"];currentIndex:alerts;onActivated:{alerts=currentIndex;hub.notifications(currentIndex);toast.hide()}}
@@ -2619,6 +2720,8 @@ ApplicationWindow {
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                     visible:soundDialog.tab==="Оформление";spacing:9
+                    RemoteCheck {text:"Новогоднее оформление";checked:win.winter
+                        onClicked:{win.winter=checked;hub.option("winterDecor",checked?1:0)}}
                     GridLayout {
                         columns:3;rowSpacing:14;columnSpacing:10;Layout.fillWidth:true
                         Repeater {
@@ -2630,7 +2733,7 @@ ApplicationWindow {
                                 readonly property var swatch:modelData.colors
                                 Layout.fillWidth:true;Layout.preferredWidth:154;implicitHeight:133;padding:5
                                 Accessible.name:modelData.name
-                                background:Rectangle {radius:12;color:styleCard.hovered?tint:input;border.width:2;border.color:styleCard.index===styleIndex?accent:line}
+                                background:Rectangle {radius:12;color:styleCard.hovered?tint:input;border.width:2;border.color:styleCard.index===styleIndex?accent:line;SnowCap {}}
                                 contentItem:ColumnLayout {
                                     Rectangle {
                                         Layout.fillWidth:true;Layout.fillHeight:true;radius:8;color:styleCard.swatch.background
