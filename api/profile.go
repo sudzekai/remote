@@ -105,27 +105,45 @@ func (p *peer) nickname(name string) {
 	p.result("nickname", "Имя изменено", true)
 	s.presence()
 }
-func (s *space) avatarEvent(id string) []byte {
-	data, _ := os.ReadFile(s.root + "avatars/" + id + ".jpg")
-	return wire(M{"op": "avatar", "id": id, "data": base64.StdEncoding.EncodeToString(data)})
+func imageDir(kind string) string {
+	if kind == "userBanner" {
+		return "banners/"
+	}
+	return "avatars/"
 }
-func (p *peer) avatar(encoded string) {
+func (s *space) imageEvent(id, kind string) []byte {
+	data, _ := os.ReadFile(s.root + imageDir(kind) + id + ".jpg")
+	return wire(M{"op": kind, "id": id, "data": base64.StdEncoding.EncodeToString(data)})
+}
+func (p *peer) image(kind, encoded string) {
+	w, h := 512, 512
+	label := "Аватар обновлён"
+	if kind == "userBanner" {
+		w, h = 1200, 600
+		label = "Баннер обновлён"
+	}
 	s := p.space
 
 	raw, e := base64.StdEncoding.DecodeString(encoded)
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
-	if len(encoded) > 0 && (e != nil || len(raw) > 192<<10 || err != nil || cfg.Width > 512 || cfg.Height > 512) {
-		p.result("avatar", "Неверный формат аватара", false)
+	if len(encoded) > 0 && (e != nil || len(raw) > 192<<10 || err != nil || cfg.Width > w || cfg.Height > h) {
+		p.result(kind, "Неверный формат изображения", false)
 		return
 	}
-	path := s.root + "avatars/" + p.id + ".jpg"
+	if encoded != "" {
+		if _, e = jpeg.Decode(bytes.NewReader(raw)); e != nil {
+			p.result(kind, "Повреждённое изображение", false)
+			return
+		}
+	}
+	path := s.root + imageDir(kind) + p.id + ".jpg"
 	if encoded == "" {
 		e = os.Remove(path)
 		if os.IsNotExist(e) {
 			e = nil
 		}
 	} else {
-		if e = os.MkdirAll(s.root+"avatars", 0700); e == nil {
+		if e = os.MkdirAll(s.root+imageDir(kind), 0700); e == nil {
 			e = os.WriteFile(path+".tmp", raw, 0600)
 		}
 		if e == nil {
@@ -133,9 +151,13 @@ func (p *peer) avatar(encoded string) {
 		}
 	}
 	if e != nil {
-		p.result("avatar", "Ошибка записи", false)
+		p.result(kind, "Ошибка записи", false)
 		return
 	}
-	s.broadcast(s.avatarEvent(p.id))
-	p.result("avatar", "Аватар обновлён", true)
+	if kind == "avatar" {
+		s.broadcast(s.imageEvent(p.id, kind))
+	} else {
+		p.send(s.imageEvent(p.id, kind))
+	}
+	p.result(kind, label, true)
 }

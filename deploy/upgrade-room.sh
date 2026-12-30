@@ -21,8 +21,16 @@ systemctl stop remote
 cp -a "$data" "$backup/state"
 mv -f "$bin.next" "$bin"
 systemctl start remote
-sleep 2
-curl -fsS http://127.0.0.1:8782/ | grep -F "\"release\":\"$(tr -d '\r\n' < VERSION)\""
+expected=$(tr -d '\r\n' < VERSION)
+attempt=0
+until curl -fs --max-time 2 http://127.0.0.1:8782/ | grep -F "\"release\":\"$expected\""; do
+ attempt=$((attempt + 1))
+ if [ "$attempt" -ge 60 ]; then
+  echo "Room API did not become ready" >&2
+  exit 1
+ fi
+ sleep 1
+done
 systemctl is-active remote nginx
 trap - EXIT
 echo "backup $backup"

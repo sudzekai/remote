@@ -154,7 +154,7 @@ func (p *peer) post(m M) bool {
 
 		s.db.History = s.db.History[1:]
 	}
-	if s.appendMessage(m) != nil {
+	if s.appendMessage(p.id, m) != nil {
 		s.db.History = before
 		if m["attachments"] == nil {
 			s.eraseFile(m)
@@ -166,6 +166,10 @@ func (p *peer) post(m M) bool {
 	if len(before) >= s.limits().Depth {
 		s.eraseFile(before[0])
 	}
+	m["sentCount"] = s.db.Users[p.id].Messages
+	m["roomCount"] = s.calls.messages
 	s.broadcast(wire(m))
+	delete(m, "sentCount")
+	delete(m, "roomCount")
 	return true
 }

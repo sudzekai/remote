@@ -78,7 +78,7 @@ function connected(value) {
   status.textContent = navigator.onLine
     ? 'Связь прервана · Подключиться снова'
     : 'Нет сети · Сохранённая копия'
-  for (const id of ['join', 'call', 'attach', 'send', 'rename', 'nickname', 'avatar'])
+  for (const id of ['join', 'call', 'attach', 'send', 'rename', 'nickname', 'avatar', 'cover', 'resetCover'])
     $(id).disabled = !value
   $('credentials').querySelector('button').disabled = !value
 }
@@ -121,6 +121,7 @@ sessions.onmessage = () => {
   feed.replaceChildren()
   if ($('settings').open) $('settings').close()
   if ($('viewer').open) $('viewer').close()
+  $('mini').close()
   $('room').hidden = true
   $('gate').hidden = false
   $('error').textContent = 'Аккаунт изменён в другой вкладке. Обновите страницу для входа.'
@@ -139,6 +140,7 @@ function disconnect() {
   online = false
 }
 async function logout(expired = false) {
+  $('mini').close()
   closing = true
   disconnect()
   state = null
@@ -326,8 +328,10 @@ function avatar(p, active = false) {
   return a
 }
 function row(p, active, voice = false) {
-  const r = el('div', 'person' + (active ? '' : ' off'))
+  const r = el('button', 'person' + (active ? '' : ' off'))
   const name = el('span', '', p.name)
+  name.style.color = color(p)
+  r.onclick = () => showMini(p.id)
   if (p.creator) {
     const mark = el('i', 'creatorMark', '\uf153')
     mark.title = 'Создатель'
@@ -433,7 +437,9 @@ function message(m) {
     body.append(text)
   }
   files.render(m, body)
-  node.append(avatar(p), body)
+  const photo = avatar(p)
+  name.onclick = photo.onclick = () => showMini(m.id)
+  node.append(photo, body)
   return node
 }
 function bottom() {
@@ -524,10 +530,74 @@ $('credentials').onsubmit = (e) => {
   send('password', { text: old.value, password: next.value })
   e.target.reset()
 }
-async function jpg(file, size, quality) {
+let miniId = '', statsAt = 0
+function duration(ms) {
+  const s = Math.floor(ms / 1000)
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(x => String(x).padStart(2, '0')).join(':')
+}
+function setCover(data) {
+  $('miniHero').style.backgroundImage = data
+    ? 'linear-gradient(transparent,#101018df),url("data:image/jpeg;base64,' + data + '")' : ''
+}
+function showMini(id) {
+  if (id && !person(id)) return
+  miniId = id
+  setCover(id ? '' : state.banner)
+  if (id && online) send('getBanner', {target:id})
+  $('mini').showModal()
+  refreshStats()
+}
+function refreshStats() {
+  if (!state) return
+  const stats = state.stats || {}
+  const active = online && stats.active
+  const elapsed = active ? performance.now() - statsAt : 0
+  $('callTime').hidden = !active
+  if (active) $('callTime').textContent = 'Звонок · ' + duration(stats.callMs + elapsed)
+  if (!$('mini').open) return
+  const p = miniId && person(miniId)
+  if (miniId && !p) return $('mini').close()
+  const date = (v, time) => !v ? 'Нет данных' : new Date(v).toLocaleString('ru',time ? {dateStyle:'short',timeStyle:'short'} : {dateStyle:'short'})
+  const picture = el('div','avatar')
+  if (!p) fillAvatar(picture,state.name,state.icon)
+  $('miniHero').style.setProperty('--tint',p ? color(p) : '#7a5cef')
+  $('miniIdentity').replaceChildren(p ? avatar(p) : picture,el('strong','',p ? p.name : state.name))
+  const rows = p ? [
+    ['В голосовом',duration((p.voiceMs || 0) + (p.voice ? elapsed : 0))],
+    ['Сообщения',p.messages ?? '—'],
+    ['Регистрация',date(p.created)],
+    ['Последний онлайн',!online ? 'Нет связи' : p.away ? date(p.lastSeen,true) : 'Сейчас']
+  ] : [
+    ['Участники',state.list.length + state.away.length],
+    ['Звонок',active ? duration(stats.callMs + elapsed) : '—'],
+    ['Всего в голосовом',duration((stats.totalMs || 0) + elapsed)],
+    ['Сообщения',stats.messages ?? '—']
+  ]
+  $('metrics').replaceChildren(...rows.flatMap(([k,v])=>[el('dt','',k),el('dd','',v)]))
+}
+$('serverCard').onclick = () => showMini('')
+$('serverCard').onkeydown = e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showMini('') }
+}
+$('viewProfile').onclick = () => showMini(state.me)
+$('resetCover').onclick = () => send('userBanner',{text:''})
+$('cover').onchange = async e => {
+  const file = e.target.files[0]
+  if (!file) return
+  e.target.value = ''
+  try {
+    for (const q of [0.86,0.65,0.45,0.25]) {
+      const text = await jpg(file,1200,q,600)
+      if (text.length <= 262144) return send('userBanner',{text})
+    }
+    info('Не удалось сжать баннер')
+  } catch { info('Не удалось прочитать изображение') }
+}
+setInterval(refreshStats, 1000)
+async function jpg(file, size, quality, height = size) {
   const img = await createImageBitmap(file)
   const canvas = el('canvas'),
-    scale = Math.min(1, size / Math.max(img.width, img.height))
+    scale = Math.min(1, size / img.width, height / img.height)
   canvas.width = Math.max(1, Math.round(img.width * scale))
   canvas.height = Math.max(1, Math.round(img.height * scale))
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
@@ -550,7 +620,12 @@ function event(m) {
     case 'rtc':
       audio.handle(m)
       return
+    case 'userBanner':
+      if ($('mini').open && miniId === m.id) setCover(m.data)
+      return
     case 'people': {
+      state.stats = m.stats
+      statsAt = performance.now()
       const first =
         !state.list.length ||
         state.list.some((p) =>
@@ -584,6 +659,11 @@ function event(m) {
       }, 120)
       break
     case 'chat': {
+      if (state.stats && m.roomCount != null) {
+        state.stats.messages = m.roomCount
+        const sender = person(m.id)
+        if (sender) sender.messages = m.sentCount
+      }
       const follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90 || m.id === state.me
       delete typing[m.id]
       state.history.push(m)

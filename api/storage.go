@@ -18,6 +18,7 @@ import (
 )
 
 type space struct {
+	calls    callStats
 	brand    branding
 	id, root string
 	db       state
@@ -115,6 +116,9 @@ func (h *catalog) load() error {
 	if _, e = h.sql.Exec("CREATE TABLE IF NOT EXISTS remote_brand (server_id VARCHAR(32) PRIMARY KEY,icon MEDIUMBLOB NOT NULL,banner MEDIUMBLOB NOT NULL)"); e != nil {
 		return e
 	}
+	if _, e = h.sql.Exec("CREATE TABLE IF NOT EXISTS remote_stats (server_id VARCHAR(32) PRIMARY KEY, voice_ms BIGINT NOT NULL, messages BIGINT NOT NULL)"); e != nil {
+		return e
+	}
 	rows, e := h.sql.Query("SELECT id,display_name,closed FROM remote_servers")
 	if e != nil {
 		return e
@@ -139,6 +143,9 @@ func (h *catalog) load() error {
 	rows.Close()
 	for _, s := range h.rooms {
 		if e = s.readRecords(); e != nil {
+			return e
+		}
+		if e = s.loadStats(); e != nil {
 			return e
 		}
 		var policy []byte
@@ -294,6 +301,11 @@ func (s *space) persist(tx *sql.Tx, create bool) error {
 	if _, e := tx.Exec(q, []byte(key(s.db.Name)), []byte(s.db.Name), s.db.Closed, s.id); e != nil {
 		return e
 	}
+	if create && s.id != "legacy" {
+		if _, err := tx.Exec("INSERT INTO remote_stats (server_id,voice_ms,messages) VALUES (?,0,0)", s.id); err != nil {
+			return err
+		}
+	}
 	if !create {
 		for _, table := range []string{"remote_members", "remote_messages"} {
 			if _, e := tx.Exec("DELETE FROM "+table+" WHERE server_id=?", s.id); e != nil {
@@ -349,7 +361,7 @@ func (h *catalog) resolve(name string) *space {
 }
 
 // Called under the room lock. Keep chat writes independent of member count.
-func (s *space) appendMessage(m M) error {
+func (s *space) appendMessage(id string, m M) error {
 	if s.deleted {
 		return errors.New("room removed")
 	}
@@ -374,5 +386,18 @@ func (s *space) appendMessage(m M) error {
 			return e
 		}
 	}
-	return tx.Commit()
+	u := s.db.Users[id]
+	u.Messages++
+	if e = s.writeMember(tx, id, u); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("UPDATE remote_stats SET messages=messages+1 WHERE server_id=?", s.id); e != nil {
+		return e
+	}
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	s.db.Users[id] = u
+	s.calls.messages++
+	return nil
 }

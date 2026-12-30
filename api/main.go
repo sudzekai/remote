@@ -11,16 +11,19 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"regexp"
 	"remote/internal/rtc"
 	"sort"
 	"strings"
+	"syscall"
 
 	"time"
 )
 
 type M = map[string]any
 type account struct {
+	VoiceMS, Messages int64
 	Limits            map[string]int64
 	Color             int
 	Created, LastSeen int64
@@ -128,6 +131,20 @@ func main() {
 	}
 	go h.expire()
 	go h.idleLoop()
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-quit
+		h.mu.RLock()
+		stopped := time.Now()
+		for _, s := range h.rooms {
+			s.mu.Lock()
+			s.trackCalls(stopped, true)
+			s.mu.Unlock()
+		}
+		h.mu.RUnlock()
+		os.Exit(0)
+	}()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -157,9 +174,11 @@ func (s *space) broadcast(b []byte) {
 func (s *space) isAdmin(id string) bool { return id == *admin || s.db.Users[id].Admin }
 func (s *space) member(id string) M {
 	u := s.db.Users[id]
-	return M{"id": id, "colorIndex": u.Color, "created": u.Created, "lastSeen": u.LastSeen, "name": u.Name, "admin": s.isAdmin(id), "creator": id == *admin}
+	return M{"id": id, "voiceMs": s.voiceTotal(id, time.Now()), "messages": u.Messages, "colorIndex": u.Color, "created": u.Created, "lastSeen": u.LastSeen, "name": u.Name, "admin": s.isAdmin(id), "creator": id == *admin}
 }
 func (s *space) presence() {
+	now := time.Now()
+	s.trackCalls(now, false)
 	s.demand()
 	// Legacy clients show the first active screen.
 	if current := s.online[s.stream]; current == nil || !current.screen {
@@ -206,7 +225,7 @@ func (s *space) presence() {
 		return strings.ToLower(away[i]["name"].(string)) < strings.ToLower(away[j]["name"].(string))
 	})
 	sort.Strings(banned)
-	s.broadcast(wire(M{"op": "people", "video": s.videoConfig(), "mode": s.mode(), "list": list, "offline": offline, "offlineMembers": away, "stream": s.stream, "name": s.db.Name, "closed": s.db.Closed}))
+	s.broadcast(wire(M{"op": "people", "stats": s.callSnapshot(now), "video": s.videoConfig(), "mode": s.mode(), "list": list, "offline": offline, "offlineMembers": away, "stream": s.stream, "name": s.db.Name, "closed": s.db.Closed}))
 	for id, a := range s.online {
 		a.send(wire(M{"op": "limits", "items": s.limitView(id), "now": time.Now().UnixMilli()}))
 		if !a.browser && s.isAdmin(id) {
@@ -370,7 +389,7 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 	s.presence()
 	for id := range s.db.Users {
 		if _, e := os.Stat(s.root + "avatars/" + id + ".jpg"); e == nil {
-			p.send(s.avatarEvent(id))
+			p.send(s.imageEvent(id, "avatar"))
 		}
 	}
 	s.mu.Unlock()
@@ -444,7 +463,7 @@ func (p *peer) handle(b []byte) {
 	}
 	if p.browser {
 		switch q.Op {
-		case "nickname", "color", "avatar", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing", "putFile", "getFile", "cancelFile":
+		case "nickname", "color", "avatar", "userBanner", "getBanner", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing", "putFile", "getFile", "cancelFile":
 		case "watch":
 			for _, k := range q.Live {
 				if !strings.HasPrefix(k, "C") {
@@ -476,8 +495,13 @@ func (p *peer) handle(b []byte) {
 	case "nickname":
 		p.nickname(q.Name)
 		return
-	case "avatar":
-		p.avatar(q.Text)
+	case "getBanner":
+		if u, ok := s.db.Users[q.Target]; ok && !u.Banned && valid.MatchString(q.Target) {
+			p.send(s.imageEvent(q.Target, "userBanner"))
+		}
+		return
+	case "avatar", "userBanner":
+		p.image(q.Op, q.Text)
 		return
 	case "typing":
 		if p.restricted("text") {

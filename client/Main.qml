@@ -168,11 +168,25 @@ ApplicationWindow {
     property bool presenting:false
     onPresentingChanged:watchDelay.restart()
     onVisibilityChanged:if(watchDelay)watchDelay.restart()
-    property var voiceTimes:[0,0]
+    property var callStats:({})
+    property double receivedAt:0
+    property int liveSeconds:0
+    property double roomMessages:0
+    property var sentCounts:({})
+    readonly property int callDuration:Math.floor((callStats.callMs||0)/1000)+liveSeconds
+    function openProfile(id){
+        if(id&&!profiles[id])return
+        mini.uid=id
+        mini.cover=""
+        if(id)hub.send({op:"getBanner",target:id})
+        mini.open()
+    }
     function clockText(seconds){
         return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":")
     }
-    Timer {interval:1000;running:joined;repeat:true;triggeredOnStart:true;onTriggered:voiceTimes=hub.voiceTime()}
+    Timer {interval:500;running:!!callStats.active&&connected;repeat:true
+        onTriggered:liveSeconds=Math.max(0,Math.floor((hub.monotonicMs()-receivedAt)/1000))
+    }
     property bool cameraOn:false
     property var feeds:[]
     property string focusFeed:""
@@ -237,7 +251,7 @@ ApplicationWindow {
             shots=remaining;feeds=keys;showCamera={};watchDelay.restart()
         }
     }
-    onJoinedChanged:{if(!joined){speakers=[];backToChat();voiceTimes=hub.voiceTime()}syncFeeds()}
+    onJoinedChanged:{if(!joined){speakers=[];backToChat()}syncFeeds()}
     onPeopleChanged:syncFeeds()
     function enlarge(key){
         if(videoFull){setVideoFull(false);return}
@@ -605,11 +619,12 @@ ApplicationWindow {
         required property string title
         required property string logo
         required property string banner
-        radius:14;color:Qt.darker(win.brandColor,1.6);clip:true
+        property color tint:win.brandColor
+        radius:14;color:Qt.darker(headerCard.tint,1.6);clip:true
         gradient:Gradient {
             orientation:Gradient.Horizontal
-            GradientStop {position:0;color:Qt.darker(win.brandColor,1.4)}
-            GradientStop {position:1;color:Qt.lighter(win.brandColor,1.1)}
+            GradientStop {position:0;color:Qt.darker(headerCard.tint,1.4)}
+            GradientStop {position:1;color:Qt.lighter(headerCard.tint,1.1)}
         }
         Image {
             anchors.fill:parent;mipmap:true
@@ -625,7 +640,7 @@ ApplicationWindow {
         RowLayout {
             anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:12;spacing:10
             Rectangle {
-                Layout.preferredWidth:44;Layout.preferredHeight:44;radius:13;color:win.brandColor
+                Layout.preferredWidth:44;Layout.preferredHeight:44;radius:13;color:headerCard.tint
         SnowCap {raised:true}
                 LabelText {anchors.centerIn:parent;visible:!headerCard.logo;text:headerCard.title.slice(0,1).toUpperCase();font.pixelSize:21;font.bold:true;color:"white"}
                 Image {anchors.fill:parent;source:headerCard.logo;mipmap:true}
@@ -1107,7 +1122,7 @@ ApplicationWindow {
             toast.hide();replying="";jumped="";followEnd.stop()
             typists=[];composer.stopTyping();joined=false;deaf=false;micOn=false;presenting=false;notice="";shareDialog.close();camDialog.close();cameraOn=false
             win.setVideoFull(false);sharing=""
-            busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
+            mini.close();mini.cover="";callStats={};sentCounts={};liveSeconds=0;busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
             limits={};issuedCode="";moderationInfo="";staffPassword.clear();staffLogin.clear();staffName.clear()
             limitDialog.close();deleteDialog.close();registration="open"
             mediaMenu.close();transfers={};attachmentFrames={};sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
@@ -1132,6 +1147,7 @@ ApplicationWindow {
             case "accountDeleted":
                 forgetAccount();hub.closeRoom("Аккаунт удалён");break
             case "userDeleted":{
+                if(mini.uid===m.id)mini.close()
                 if(toast.sender===m.id)toast.hide()
                 for(let j=historyModel.count-1;j>=0;--j)if(historyModel.get(j).uid===m.id)historyModel.remove(j)
                 const nextAvatars=Object.assign({},avatars);delete nextAvatars[m.id];avatars=nextAvatars
@@ -1170,13 +1186,18 @@ ApplicationWindow {
             case "welcome":
                 persist(m)
                 busy=false;connected=true;admin=m.admin;creator=!!m.creator;me=m.id;serverName=m.name
-                voiceTimes=hub.voiceTime()
+                callStats={};sentCounts={};liveSeconds=0;roomMessages=0
                 acceptLogin(m.id,!!m.remembered)
                 password.clear();inviteInput.clear();registerMode=false
                 Qt.callLater(()=>composer.forceActiveFocus())
                 storageConfig(m)
                 break
+            case "userBanner":
+                if(m.id===mini.uid)mini.cover=m.data||""
+                break
             case "people":
+                receivedAt=hub.monotonicMs();liveSeconds=0;callStats=m.stats||{}
+                roomMessages=callStats.messages||0;sentCounts={}
                 people=m.list
                 typists=typists.filter(t=>people.some(p=>p.id===t.id))
                 offlineNames=m.offlineMembers||(m.offline||[]).map(name=>({name:name,away:true}))
@@ -1198,7 +1219,13 @@ ApplicationWindow {
             case "typing":typingStatus(m.id,m.value);break
             case "idle":if(joined)toggleJoin();notice="Отключено за неактивность";break
             case "reloadChat":storageConfig(m);break
-            case "chat":typingStatus(m.id,false);addMessage(m,true);break
+            case "chat":
+                if(m.roomCount!==undefined){
+                    roomMessages=m.roomCount
+                    const counts=Object.assign(Object.create(null),sentCounts)
+                    counts[m.id]=m.sentCount;sentCounts=counts
+                }
+                typingStatus(m.id,false);addMessage(m,true);break
             case "clear": replying="";toast.hide();historyModel.clear();break
             }
         }
@@ -1287,18 +1314,28 @@ ApplicationWindow {
             Snowfall {}
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:16;spacing:14
+                Action {
+                    Layout.fillWidth:true;implicitHeight:36;text:"Remote"
+                    onClicked:serverDrawer.open()
+                    contentItem:Item {
+                        Row {anchors.centerIn:parent;spacing:8
+                            Image {source:"qrc:/remote.png";width:21;height:21;mipmap:true}
+                            LabelText {anchors.verticalCenter:parent.verticalCenter;text:"Remote";font.bold:true;font.pixelSize:15}
+                        }
+                    }
+                }
                 ServerHeader {
                     title:serverName;logo:roomIcon;banner:roomBanner;Layout.fillWidth:true
                     Layout.preferredHeight:Math.max(84,Math.min(112,win.height*0.135))
                     Button {
                         id:serverSwitch;anchors.fill:parent;hoverEnabled:true
-                        Accessible.name:"Мои серверы"
-                        ToolTip.visible:hovered;ToolTip.delay:450;ToolTip.text:"Мои серверы"
+                        Accessible.name:"Профиль сервера"
+                        ToolTip.visible:hovered;ToolTip.delay:450;ToolTip.text:"Профиль сервера"
                         background:Rectangle {radius:14;color:serverSwitch.hovered?"#16ffffff":"transparent";border.width:serverSwitch.visualFocus?2:0;border.color:accent}
                         contentItem:Item {}
                         HoverHandler {cursorShape:Qt.PointingHandCursor}
-                        onClicked:serverDrawer.open()
-                        Keys.onReturnPressed:serverDrawer.open()
+                        onClicked:openProfile("")
+                        Keys.onReturnPressed:openProfile("")
                     }
                 }
                 Button {
@@ -1324,7 +1361,7 @@ ApplicationWindow {
                         readonly property var who:modelData
                         RowLayout {
                             Layout.fillWidth:true;spacing:10
-                            Photo {highlight:true;uid:person.who.id;nick:person.who.name;width:36;height:36}
+                            Photo {highlight:true;uid:person.who.id;nick:person.who.name;width:36;height:36;MemberClick {who:person.who}}
                             ColumnLayout {
                                 Layout.fillWidth:true;spacing:1
                                 RowLayout {
@@ -1350,12 +1387,10 @@ ApplicationWindow {
                     }
                 }
 
-                GridLayout {
-                    columns:2;Layout.fillWidth:true;rowSpacing:2
-                    LabelText {visible:joined;text:"Сессия";color:dim;font.pixelSize:12;Layout.fillWidth:true}
-                    LabelText {visible:joined;text:clockText(voiceTimes[0]);color:positive;font.pixelSize:13;Layout.alignment:Qt.AlignRight}
-                    LabelText {text:"Всего в голосовом";color:dim;font.pixelSize:12;Layout.fillWidth:true}
-                    LabelText {text:clockText(voiceTimes[1]);font.pixelSize:13;Layout.alignment:Qt.AlignRight}
+                RowLayout {
+                    visible:!!callStats.active;Layout.fillWidth:true
+                    LabelText {text:"Звонок";color:dim;font.pixelSize:13;Layout.fillWidth:true}
+                    LabelText {text:clockText(callDuration);color:positive;font.pixelSize:13}
                 }
                 Rectangle {
                     Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?151:62;color:input;radius:13;border.color:line
@@ -1430,7 +1465,7 @@ ApplicationWindow {
                     background:Rectangle {radius:13;color:accountCard.hovered?tint:input;border.color:accountCard.activeFocus?accent:line;SnowCap {}}
                     contentItem:RowLayout {
                         spacing:10
-                        Photo {uid:me;nick:accountCard.nickname;Layout.preferredWidth:38;Layout.preferredHeight:38}
+                        Photo {uid:me;nick:accountCard.nickname;Layout.preferredWidth:38;Layout.preferredHeight:38;MemberClick {who:win.profiles[win.me]||({})}}
                         ColumnLayout {
                             spacing:1;Layout.fillWidth:true;Layout.minimumWidth:0
                             LabelText {text:accountCard.nickname;font.bold:true;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight}
@@ -1593,7 +1628,7 @@ ApplicationWindow {
                         height:visible?implicitHeight+15:0
                         width:messages.width;spacing:11
                         HoverHandler {id:rowHover}
-                        Photo {uid:model.uid;nick:author;Layout.preferredWidth:36;Layout.preferredHeight:36;Layout.alignment:Qt.AlignTop}
+                        Photo {uid:model.uid;nick:author;Layout.preferredWidth:36;Layout.preferredHeight:36;Layout.alignment:Qt.AlignTop;MemberClick {who:win.profiles[model.uid]||({})}}
                         ColumnLayout {
                             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
                             RowLayout {
@@ -1601,6 +1636,7 @@ ApplicationWindow {
                                 LabelText {
                                     text:author;color:win.jumped===model.mid?accent:nickColor(model.uid);font.weight:Font.DemiBold
                                     Layout.maximumWidth:Math.max(60,messageRow.width-205)
+                                    MemberClick {who:win.profiles[model.uid]||({})}
                                 }
                                 LabelText {visible:!!win.jumped&&win.jumped===model.mid;text:"\uf132";font.family:bootstrap.name;color:accent}
                                 LabelText {text:whenText;font.pixelSize:12;color:dim}
@@ -1861,7 +1897,7 @@ ApplicationWindow {
                                 Layout.fillWidth:true;spacing:0
                                 RowLayout {
                                     Layout.fillWidth:true;spacing:4
-                                    LabelText {text:modelData.name||"";Layout.maximumWidth:Math.max(55,roster.width-86-(modelData.creator?22:0)-(modelData.id===me?24:0));font.weight:Font.DemiBold;color:modelData.away?dim:ink}
+                                    LabelText {text:modelData.name||"";Layout.maximumWidth:Math.max(55,roster.width-86-(modelData.creator?22:0)-(modelData.id===me?24:0));font.weight:Font.DemiBold;color:nickColor(modelData.id)}
                                     CreatorMark {visible:!!modelData.creator}
                                     LabelText {visible:modelData.id===me;text:"вы";color:dim;font.pixelSize:12}
                                     Item {Layout.fillWidth:true}
@@ -1876,11 +1912,62 @@ ApplicationWindow {
             }
         }
     }
+    component StatLine: RowLayout {
+        required property string caption
+        required property string value
+        property color tone:win.ink
+        Layout.fillWidth:true;spacing:10
+        LabelText {text:parent.caption;color:win.dim;Layout.fillWidth:true;font.pixelSize:13}
+        LabelText {text:parent.value;color:parent.tone;font.weight:Font.DemiBold;font.pixelSize:13}
+    }
+    Popup {
+        id:mini;parent:Overlay.overlay;modal:true;focus:true;padding:14
+        anchors.centerIn:parent;width:Math.min(372,win.width-24)
+        property string uid:""
+        property string cover:""
+        readonly property var user:win.profiles[uid]||({})
+        readonly property bool personal:uid!==""
+        readonly property color tint:personal?win.nickColor(uid):win.brandColor
+        background:Rectangle {radius:19;color:win.surface;border.color:win.line}
+        contentItem:ColumnLayout {
+            spacing:13
+            ServerHeader {
+                Layout.fillWidth:true;Layout.preferredHeight:121
+                title:mini.personal?(mini.user.name||mini.uid):win.serverName
+                tint:mini.tint
+                logo:mini.personal?(win.avatars[mini.uid]||""):win.roomIcon
+                banner:mini.personal?mini.cover:win.roomBanner
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                Rectangle {width:8;height:8;radius:4;color:mini.personal&&mini.user.away?win.dim:win.positive}
+                LabelText {Layout.fillWidth:true;color:win.dim;font.pixelSize:13
+                    text:mini.personal?(mini.user.away?"Не в сети":"В сети"):(win.people.length+" в сети · "+(win.people.length+win.offlineNames.length)+" участников")}
+                LabelText {visible:mini.personal;color:mini.tint;font.bold:true;text:mini.user.creator?"Создатель":mini.user.admin?"Администратор":"Участник";font.pixelSize:12}
+            }
+            Rectangle {
+                Layout.fillWidth:true;implicitHeight:details.implicitHeight+26;radius:12;color:win.input
+                ColumnLayout {
+                    id:details;anchors.fill:parent;anchors.margins:13;spacing:12
+                    StatLine {visible:!mini.personal;caption:"Текущий звонок";value:win.callStats.active?win.clockText(win.callDuration):"Нет звонка";tone:win.callStats.active?win.positive:win.dim}
+                    StatLine {caption:mini.personal?"В голосовом":"Всего в голосовом"
+                        value:win.clockText(Math.floor((mini.personal?(mini.user.voiceMs||0):(win.callStats.totalMs||0))/1000)+(!mini.personal||mini.user.voice?win.liveSeconds:0))}
+                    StatLine {caption:"Сообщения";value:String(mini.personal?(win.sentCounts[mini.uid]??mini.user.messages??0):win.roomMessages)}
+                    StatLine {visible:mini.personal;caption:"Регистрация";value:win.memberDate(mini.user.created)}
+                    StatLine {visible:mini.personal;caption:"Последний онлайн";value:mini.user.away?win.memberDate(mini.user.lastSeen,true):"Сейчас"}
+                }
+            }
+            Action {text:"Закрыть";Layout.fillWidth:true;onClicked:mini.close()}
+        }
+    }
     component MemberClick: MouseArea {
         required property var who
-        anchors.fill:parent;acceptedButtons:Qt.RightButton
-        enabled:!!who.id&&who.id!==me
+        anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
+        enabled:!!who?.id&&!!win.profiles[who.id]
+        cursorShape:Qt.PointingHandCursor
         onClicked:mouse=>{
+            if(mouse.button===Qt.LeftButton){win.openProfile(who.id);return}
+            if(who.id===me)return
             const pos=mapToItem(Overlay.overlay,mouse.x,mouse.y)
             memberMenu.targetId=who.id
             memberMenu.x=Math.max(8,Math.min(pos.x,win.width-memberMenu.width-8))
@@ -2586,6 +2673,15 @@ ApplicationWindow {
                         Photo {uid:me;nick:nickEdit.text;width:76;height:76}
                         Action {text:"Выбрать фото";onClicked:profileInfo=hub.avatar()}
                         Action {visible:!!avatars[me];text:"Удалить";danger:true;onClicked:hub.send({op:"avatar",text:""})}
+                    }
+                    RowLayout {
+                        Action {text:"Выбрать баннер";onClicked:{
+                            const r=hub.selectImage(true,true)
+                            if(r.data)hub.send({op:"userBanner",text:r.data})
+                            else if(r.error)profileInfo=r.error
+                        }}
+                        Action {text:"Сбросить баннер";onClicked:hub.send({op:"userBanner",text:""})}
+                        Action {text:"Профиль";onClicked:win.openProfile(win.me)}
                     }
                     LabelText {text:"Регистрация   ·   "+memberDate(profiles[me]?.created);color:dim;font.pixelSize:13}
                     LabelText {text:"Цвет имени";font.bold:true}

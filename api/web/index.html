@@ -77,7 +77,7 @@
           <span class="brand"><img src="remote.svg" alt="" />Remote</span
           ><button class="mobile close" aria-label="Закрыть"><i>&#xf659;</i></button>
         </header>
-        <div id="serverCard">
+        <div id="serverCard" role="button" tabindex="0" aria-label="Профиль сервера">
           <img id="serverBanner" alt="" hidden />
           <div class="serverIdentity">
             <div class="avatar serverIcon"></div>
@@ -86,7 +86,7 @@
         </div>
         <button class="channel close"><i>&#xf249;</i>Общий чат</button>
         <h3>Голосовой канал</h3>
-        <div id="speakers"></div>
+        <div id="speakers"></div><small id="callTime" hidden></small>
         <div class="bottom">
           <button id="join" class="primary">Подключиться</button>
           <button id="self" class="person"></button>
@@ -137,6 +137,11 @@
       </aside>
       <div id="shade" hidden></div>
     </div>
+    <dialog id="mini">
+      <header>Профиль<button class="dismiss" aria-label="Закрыть"><i>&#xf659;</i></button></header>
+      <div id="miniHero"><div id="miniIdentity"></div></div>
+      <dl id="metrics"></dl>
+    </dialog>
     <dialog id="settings">
       <header>
         Настройки<button class="dismiss" aria-label="Закрыть"><i>&#xf659;</i></button>
@@ -179,6 +184,9 @@
         <label>Никнейм<input id="nickname" minlength="2" maxlength="32" /></label
         ><button id="rename">Изменить имя</button> <label>Цвет имени</label>
         <div id="palette"></div>
+        <label>Баннер<input id="cover" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+        <button id="resetCover" type="button">Сбросить баннер</button>
+        <button id="viewProfile" type="button">Мой профиль</button>
         <label>Аватар<input id="avatar" type="file" accept="image/png,image/jpeg,image/webp" /></label>
         <details>
           <summary>Изменить пароль</summary>

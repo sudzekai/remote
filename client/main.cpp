@@ -122,21 +122,6 @@ class Bridge : public QObject {
         for(int i=0;i<list.size();++i)if(list[i].id()==id)return i+1;
         return 0;
     }
-    QString timeKey;
-    qint64 previousMs=0,checkpointMs=0;
-    QElapsedTimer sessionClock;
-    void recordVoice(bool active){
-        if(active==sessionClock.isValid())return;
-        if(active){
-            sessionClock.start();
-            checkpointMs=0;
-        }else{
-            previousMs+=sessionClock.elapsed();
-            sessionClock.invalidate();
-            settings.setValue(timeKey,previousMs);
-            settings.sync();
-        }
-    }
     bool awake=false;
     Video video,webcam;
     RtcTransport rtc;
@@ -189,8 +174,6 @@ class Bridge : public QObject {
                 auto sid=obj["serverId"].toString();
                 if(!sid.isEmpty()&&sid!="legacy")scope+="/"+sid;
                 cacheScope=scope+"/"+user; audio.identity(scope,user);
-                timeKey="voiceMs/"+QString::fromLatin1(cacheScope.toUtf8().toHex());
-                previousMs=qMax<qint64>(0,settings.value(timeKey).toLongLong());
                 const auto previousKey=pendingKey;
                 auto scoped=accountKey(loginAddress,loginTls,loginName,sid.isEmpty()?obj["name"].toString():"remote-server-id:"+sid+":saved-account-version-2");
                 if(scoped!=pendingKey&&!protectedPassword.isEmpty()){
@@ -225,15 +208,12 @@ class Bridge : public QObject {
                     src->maxRate=1000000*std::clamp(l["Mbps"].toInt(20),1,20);
                 }
                 audio.presence(obj["list"].toVariant().toList());
-                bool inRoom=false;
                 QSet<QString> now;
                 for(auto entry:obj["list"].toArray()){
                     const auto m=entry.toObject();const auto id=m["id"].toString();
-                    if(id==user)inRoom=m["voice"].toBool();
                     if(m["screen"].toBool())now.insert("V"+id);
                     if(m["camera"].toBool())now.insert("C"+id);
                 }
-                recordVoice(joined&&inRoom);
                 if(streams.contains("V"+user)&&!now.contains("V"+user)&&video.sharing){
                     video.stop();audio.stopDesktop();emit ended();
                 }
@@ -256,16 +236,8 @@ class Bridge : public QObject {
         }
     }
 public:
-    ~Bridge() override {cancelPreviews();previews.waitForDone();rtc.stop();recordVoice(false);keepAwake(false);}
-    Q_INVOKABLE QVariantList voiceTime(){
-        const auto ms=sessionClock.isValid()?sessionClock.elapsed():0;
-        if(ms-checkpointMs>=30000){
-            checkpointMs=ms;
-            settings.setValue(timeKey,previousMs+ms);
-            settings.sync();
-        }
-        return {ms/1000,(previousMs+ms)/1000};
-    }
+    ~Bridge() override {cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
+    Q_INVOKABLE qint64 monotonicMs() const { return GetTickCount64(); }
     Q_INVOKABLE void keepAwake(bool enable){
         if(awake==enable)return;
         if(SetThreadExecutionState(ES_CONTINUOUS|(enable?(ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED):0)))
@@ -392,7 +364,7 @@ public:
     Q_INVOKABLE void setNight(bool on){settings.setValue("night",on);}
     Q_INVOKABLE void save(QString s){settings.setValue("servers",s);settings.sync();}
     Q_INVOKABLE void closeRoom(QString why){
-        recordVoice(false);keepAwake(false);previousMs=0;
+        keepAwake(false);
         posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();resetTransfers();
         nextPassword.clear();currentKey.clear();joined=false;rtc.stop();preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
         if(socket){auto s=socket;socket=nullptr;s->disconnect(this);s->abort();s->deleteLater();}
@@ -563,9 +535,9 @@ public:
         if(!photo.save(&output,"PNG"))return {};
         return "data:image/png;base64,"+QString::fromLatin1(png.toBase64());
     }
-    Q_INVOKABLE QVariantMap selectImage(bool banner){
+    Q_INVOKABLE QVariantMap selectImage(bool banner,bool personal=false){
         const QSize bounds=banner?QSize(1200,600):QSize(512,512);
-        const int limit=(banner?384:192)*1024;
+        const int limit=(banner&&!personal?384:192)*1024;
         auto name=pick();if(name.isEmpty())return {};
         QImageReader reader(name);reader.setAutoTransform(true);
         QSize size=reader.size();
@@ -745,7 +717,7 @@ public:
         if(on)audio.deafen(mutedOutput);
         if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
         if(on&&!rtc.start()){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
-        if(!on){rtc.stop();recordVoice(false);keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+        if(!on){rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
         joined=on;
         if(!on||mutedOutput)send({{"op","mute"},{"value",true}});
         send({{"op","voice"},{"value",on},{"deaf",mutedOutput}});

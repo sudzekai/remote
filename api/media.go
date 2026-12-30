@@ -200,6 +200,7 @@ func (h *catalog) idleLoop() {
 		for _, s := range h.rooms {
 			s.mu.Lock()
 			s.checkIdle(time.Now())
+			s.trackCalls(time.Now(), true)
 			s.mu.Unlock()
 		}
 		h.mu.RUnlock()

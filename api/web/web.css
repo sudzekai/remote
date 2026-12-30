@@ -1261,3 +1261,15 @@ article audio {
   min-height: 36px;
   font-size: 12px;
 }
+
+#mini { padding:16px; max-width:min(370px,94vw) }
+#miniHero { border-radius:15px; padding:16px; min-height:122px; display:flex; align-items:end;
+  background:linear-gradient(120deg,color-mix(in srgb,var(--tint) 75%,#16131d),#191627),#191627; background-position:center; background-size:cover }
+#miniIdentity { display:flex; gap:12px; align-items:center; color:white; overflow-wrap:anywhere }
+#metrics { display:grid; grid-template-columns:1fr auto; gap:16px 6px; font-size:14px; margin:18px 4px 5px }
+#metrics dd { margin:0; text-align:right; font-weight:600 }
+#metrics dt, #callTime { opacity:.76 }
+#callTime { padding:6px 18px }
+#serverCard, #feed strong, #feed .avatar { cursor:pointer }
+button.person:not(#self) { width:100%; text-align:left; justify-content:start; background:transparent }
+button.person:not(#self):hover { background:#8882 }

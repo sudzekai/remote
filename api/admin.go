@@ -230,7 +230,7 @@ func (h *catalog) manage(q request) (string, string) {
 			return id, failed
 		}
 		defer tx.Rollback()
-		for _, query := range []string{"DELETE FROM remote_registration WHERE server_id=?", "DELETE FROM remote_brand WHERE server_id=?", "DELETE FROM remote_members WHERE server_id=?", "DELETE FROM remote_messages WHERE server_id=?", "DELETE FROM remote_servers WHERE id=?"} {
+		for _, query := range []string{"DELETE FROM remote_stats WHERE server_id=?", "DELETE FROM remote_registration WHERE server_id=?", "DELETE FROM remote_brand WHERE server_id=?", "DELETE FROM remote_members WHERE server_id=?", "DELETE FROM remote_messages WHERE server_id=?", "DELETE FROM remote_servers WHERE id=?"} {
 			if _, e = tx.Exec(query, id); e != nil {
 				return id, failed
 			}
@@ -248,6 +248,7 @@ func (h *catalog) manage(q request) (string, string) {
 		}
 		for uid := range s.db.Users {
 			if valid.MatchString(uid) {
+				os.Remove(s.root + "banners/" + uid + ".jpg")
 				os.Remove(s.root + "avatars/" + uid + ".jpg")
 			}
 		}

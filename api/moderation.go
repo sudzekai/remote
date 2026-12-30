@@ -241,6 +241,7 @@ func (p *peer) removeAccount(id string, self bool) {
 		t.send(wire(M{"op": "accountDeleted"}))
 		t.send(nil)
 	}
+	os.Remove(p.root + "banners/" + id + ".jpg")
 	os.Remove(p.root + "avatars/" + id + ".jpg")
 	for _, m := range removed {
 		p.discardFile(m)
