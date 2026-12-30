@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <roapi.h>
 #include <d3d11.h>
+#include <emmintrin.h>
 #include <dxgi1_2.h>
 #include <QPainter>
 #include <dwmapi.h>
@@ -18,7 +19,27 @@ using namespace winrt::Windows::Graphics::Capture;
 using namespace winrt::Windows::Graphics::DirectX;
 using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
 
-// Desktop Duplication is used only for an explicitly selected monitor.
+// Both capture APIs return padded rows. The fourth byte of a monitor pixel
+// can be undefined. Qt RGB32 requires an opaque high byte, also for previews.
+static QImage readBGRA(const D3D11_MAPPED_SUBRESOURCE &mapped,int w,int h){
+    if(w<=0||h<=0||!mapped.pData||mapped.RowPitch<UINT(w)*4)return {};
+    QImage image(w,h,QImage::Format_RGB32);
+    if(image.isNull())return {};
+    for(int y=0;y<h;y++){
+        auto src=reinterpret_cast<const quint32*>(static_cast<const uchar*>(mapped.pData)+size_t(y)*mapped.RowPitch);
+        auto dst=reinterpret_cast<quint32*>(image.scanLine(y));
+        const auto opaque=_mm_set1_epi32(-16777216);
+        int x=0;
+        for(;x+4<=w;x+=4){
+            auto px=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+x));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+x),_mm_or_si128(px,opaque));
+        }
+        for(;x<w;x++)dst[x]=src[x]|0xff000000u;
+    }
+    return image;
+}
+
+// Desktop Duplication is a fallback only for an explicitly selected monitor.
 // Never fall back from a window to the entire desktop.
 static bool desktopFrames(HMONITOR monitor,int fps,std::stop_token cancel,
                           const std::function<void(QImage)> &frame){
@@ -73,13 +94,14 @@ static bool desktopFrames(HMONITOR monitor,int fps,std::stop_token cancel,
                         desc.BindFlags=desc.MiscFlags=0;
                         if(FAILED(device->CreateTexture2D(&desc,nullptr,staging.put())))return false;
                     }
+                    if(desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)return false;
                     if(state.LastMouseUpdateTime.QuadPart)separateCursor=state.PointerPosition.Visible;
                     context->CopyResource(staging.get(),src.get());
-                    stream->ReleaseFrame();
                     D3D11_MAPPED_SUBRESOURCE map{};
                     if(FAILED(context->Map(staging.get(),0,D3D11_MAP_READ,0,&map)))return false;
-                    last=QImage(static_cast<const uchar*>(map.pData),desc.Width,desc.Height,map.RowPitch,QImage::Format_RGB32).copy();
+                    last=readBGRA(map,desc.Width,desc.Height);
                     context->Unmap(staging.get(),0);
+                    stream->ReleaseFrame();
                 }
                 QImage image=last;
                 CURSORINFO ci{sizeof(ci)};
@@ -175,10 +197,6 @@ bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::fun
         HRESULT init=RoInitialize(RO_INIT_MULTITHREADED);
         if(FAILED(init)){error("Не удалось запустить захват");return;}
         try{
-            if(target.screen&&desktopFrames(static_cast<HMONITOR>(target.id),fps,cancel,frame)){
-                RoUninitialize();
-                return;
-            }
             auto factory=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
             GraphicsCaptureItem item{nullptr};
             if(target.screen){
@@ -201,6 +219,9 @@ bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::fun
             auto format=DirectXPixelFormat::B8G8R8A8UIntNormalized;
             auto pool=Direct3D11CaptureFramePool::CreateFreeThreaded(d,format,3,size);
             auto session=pool.CreateCaptureSession(item);
+            if(auto border=session.try_as<IGraphicsCaptureSession3>()){
+                try{border.IsBorderRequired(false);}catch(const hresult_error &){}
+            }
             if(auto settings=session.try_as<IGraphicsCaptureSession5>()){
                 try{settings.MinUpdateInterval(std::chrono::milliseconds(0));}
                 catch(const hresult_error &){/* Use the system default on older drivers. */}
@@ -209,6 +230,9 @@ bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::fun
             auto token=item.Closed([closed](auto&&,auto&&){*closed=true;});
             session.StartCapture();
             com_ptr<ID3D11Texture2D> staging;
+            bool pending=false;
+            QImage last;
+            qint64 delivered=0;
             QElapsedTimer clock;clock.start();
             const auto period=1000000000LL/fps;
             winrt::handle timer{CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS)};
@@ -220,39 +244,61 @@ bool Capture::start(int index,int fps,std::function<void(QImage)> frame,std::fun
             qint64 due=0;
             while(!cancel.stop_requested()&&!*closed){
                 auto now=clock.nsecsElapsed();
+                if(pending){
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    auto result=context->Map(staging.get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
+                    if(result==DXGI_ERROR_WAS_STILL_DRAWING){pause(600000);continue;}
+                    check_hresult(result);
+                    last=readBGRA(mapped,size.Width,size.Height);
+                    context->Unmap(staging.get(),0);
+                    pending=false;
+                    if(last.isNull())throw hresult_error(E_FAIL);
+                    frame(last);delivered=now;now=clock.nsecsElapsed();
+                }
                 if(now+200000<due){pause(due-now);continue;}
                 auto current=pool.TryGetNextFrame();
-                if(!current){pause(750000);continue;}
-                while(auto latest=pool.TryGetNextFrame()){current.Close();current=std::move(latest);}
+                if(!current){
+                    // Idle windows may stop producing frames. Keep the final RTP
+                    // sample moving and allow a newly joined viewer to get an IDR.
+                    if(!last.isNull()&&now-delivered>=250000000){frame(last);delivered=now;}
+                    if(target.screen&&last.isNull()&&clock.elapsed()>1800)throw hresult_error(E_FAIL);
+                    pause(1200000);continue;
+                }
+                for(int n=0;n<2;n++){
+                    auto latest=pool.TryGetNextFrame();
+                    if(!latest)break;
+                    current.Close();current=std::move(latest);
+                }
                 auto dims=current.ContentSize();
                 if(dims.Width<=0||dims.Height<=0){Sleep(12);continue;}
                 if(dims.Width!=size.Width||dims.Height!=size.Height){
-                    current.Close();size=dims;staging=nullptr;
+                    current.Close();size=dims;staging=nullptr;last={};clock.restart();due=delivered=0;
                     pool.Recreate(d,format,3,size);continue;
                 }
-                due=std::max<qint64>(due+period,now+period/2);
+                due=std::max<qint64>(due+period,now+period/3);
                 auto access=current.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
                 com_ptr<ID3D11Texture2D> src;
                 check_hresult(access->GetInterface(__uuidof(ID3D11Texture2D),src.put_void()));
+                D3D11_TEXTURE2D_DESC desc{};src->GetDesc(&desc);
+                if(desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||desc.Width<UINT(size.Width)||desc.Height<UINT(size.Height))
+                    throw hresult_error(E_UNEXPECTED);
                 if(!staging){
-                    D3D11_TEXTURE2D_DESC desc{};src->GetDesc(&desc);
+                    desc.Width=size.Width;desc.Height=size.Height;
                     desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
                     desc.BindFlags=desc.MiscFlags=0;
                     check_hresult(device->CreateTexture2D(&desc,nullptr,staging.put()));
                 }
-                context->CopyResource(staging.get(),src.get());
-                D3D11_MAPPED_SUBRESOURCE mapped{};
-                check_hresult(context->Map(staging.get(),0,D3D11_MAP_READ,0,&mapped));
-                QImage img(static_cast<const uchar*>(mapped.pData),size.Width,size.Height,mapped.RowPitch,QImage::Format_RGB32);
-                auto owned=img.copy();
-                context->Unmap(staging.get(),0);
+                D3D11_BOX area{0,0,0,UINT(size.Width),UINT(size.Height),1};
+                context->CopySubresourceRegion(staging.get(),0,0,0,0,src.get(),0,&area);
+                context->Flush();
+                pending=true;
                 current.Close();
-                frame(std::move(owned));
             }
             session.Close();pool.Close();item.Closed(token);
             if(*closed&&!cancel.stop_requested())error("Источник показа закрыт");
         }catch(const hresult_error &e){
-            error("Не удалось захватить изображение. "+QString::fromWCharArray(e.message().c_str()));
+            if(!cancel.stop_requested()&&(!target.screen||!desktopFrames(static_cast<HMONITOR>(target.id),fps,cancel,frame)))
+                error("Не удалось захватить изображение. "+QString::fromWCharArray(e.message().c_str()));
         }
         RoUninitialize();
     });

@@ -190,7 +190,7 @@ class Audio : public QObject {
                 if(monitorQueue.size()>2880)monitorQueue.clear();
                 monitorQueue.insert(monitorQueue.end(),clean,clean+960);
             }else if(gain>0&&transmit&&(!talkKey||pressed(talkKey))){
-                if(rms>0.006f)speaking[me]=GetTickCount64()+270;
+                if(rms>=0.002f)speaking[me]=GetTickCount64()+450;
                 encode(speech,'A',clean);
             }
         }
@@ -228,6 +228,7 @@ public:
         bool here=false;
         for(auto &entry:list){
             auto p=entry.toMap();auto id=p["id"].toString();
+            if(!p["voice"].toBool()||p["mute"].toBool())speaking.remove(id);
             if(!p["voice"].toBool())continue;
             if(id==me){here=true;continue;}
             next.insert(id);
@@ -277,7 +278,8 @@ public:
         if(n<=0)return;
         if(p.voice){
             double power=0;for(int i=0;i<n;++i)power+=double(samples[i])*samples[i];
-            if(power>n*40000.)speaking[id]=GetTickCount64()+300;
+            // Match the local activity threshold (~ -54 dBFS) and bridge short syllable gaps.
+            if(power>=n*4295.)speaking[id]=GetTickCount64()+450;
         }
         if(p.queue.size()>14400){
             p.queue.erase(p.queue.begin(),p.queue.end()-2880);
@@ -333,6 +335,7 @@ public:
         if(output)output->stop();output.reset();players.clear();tone.clear();speaking.clear();
     }
     void stopMic(){
+        speaking.remove(me);
         if(input){input->stop();input.reset();}
         if(speech)opus_encoder_destroy(speech);speech=nullptr;
         if(rn)rnnoise_destroy(rn);rn=nullptr;

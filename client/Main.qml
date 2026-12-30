@@ -237,7 +237,7 @@ ApplicationWindow {
             shots=remaining;feeds=keys;showCamera={};watchDelay.restart()
         }
     }
-    onJoinedChanged:{if(!joined){backToChat();voiceTimes=hub.voiceTime()}syncFeeds()}
+    onJoinedChanged:{if(!joined){speakers=[];backToChat();voiceTimes=hub.voiceTime()}syncFeeds()}
     onPeopleChanged:syncFeeds()
     function enlarge(key){
         if(videoFull){setVideoFull(false);return}
@@ -278,7 +278,10 @@ ApplicationWindow {
         const vk=n&255
         return (n&256?"Ctrl + ":"")+(n&512?"Shift + ":"")+(n&1024?"Alt + ":"")+(vk>=112?"F"+(vk-111):vk===32?"Пробел":String.fromCharCode(vk))
     }
-    Timer {interval:75;running:joined;repeat:true;onTriggered:win.speakers=hub.speakers()}
+    Timer {interval:50;running:joined;repeat:true;onTriggered:{
+        const next=hub.speakers()
+        if(next.join("|")!==win.speakers.join("|"))win.speakers=next
+    }}
     Window {
         id:voiceOverlay;transientParent:null;title:"Remote · Оверлей"
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowTransparentForInput|Qt.WindowDoesNotAcceptFocus
@@ -306,7 +309,7 @@ ApplicationWindow {
                     Behavior on opacity {NumberAnimation {duration:100}}
                     Row {
                         anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter;spacing:7
-                        Photo {uid:overlayRow.modelData.id;nick:overlayRow.modelData.name;width:32;height:32}
+                        Photo {highlight:true;uid:overlayRow.modelData.id;nick:overlayRow.modelData.name;width:32;height:32}
                         LabelText {
                             anchors.verticalCenter:parent.verticalCenter
                             text:overlayRow.modelData.name;width:Math.min(implicitWidth,overlayRow.width-46-overlayIcons.width)
@@ -649,11 +652,11 @@ ApplicationWindow {
     component Photo: Rectangle {
         required property string uid
         property string nick:uid
-        property bool highlight:true
+        property bool highlight:false
         property int initialSize:14
         color:tint;radius:width*.28;clip:true
         SnowCap {raised:true}
-        Rectangle {anchors.fill:parent;z:2;visible:parent.highlight&&joined&&speakers.includes(parent.uid)
+        Rectangle {anchors.fill:parent;z:5;visible:parent.highlight&&win.joined&&win.speakers.includes(parent.uid)
             border.color:positive;border.width:3;radius:parent.radius;color:"transparent"}
         LabelText {visible:!avatars[parent.uid];anchors.centerIn:parent;text:parent.nick.slice(0,1).toUpperCase();font.pixelSize:parent.initialSize;font.bold:true;color:nickColor(parent.uid)}
         Image {anchors.fill:parent;fillMode:Image.PreserveAspectCrop;source:avatars[parent.uid]||"";mipmap:true}
@@ -1308,7 +1311,7 @@ ApplicationWindow {
                 }
                 Rectangle {
                     visible:!!firstScreen;Layout.fillWidth:true;implicitHeight:Math.min(win.height*.14,112);radius:12;color:input
-                    Image {anchors.fill:parent;anchors.margins:3;fillMode:Image.PreserveAspectFit;source:shots[firstScreen]?.image||""}
+                    Cover {anchors.fill:parent;anchors.margins:3;fillMode:Image.PreserveAspectFit;source:shots[firstScreen]?.image||""}
                     LabelText {anchors.centerIn:parent;font.family:bootstrap.name;text:"\uf341";font.pixelSize:22;color:shots[firstScreen]?"white":ink}
                     MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:openVoice()}
                 }
@@ -1321,7 +1324,7 @@ ApplicationWindow {
                         readonly property var who:modelData
                         RowLayout {
                             Layout.fillWidth:true;spacing:10
-                            Photo {uid:person.who.id;nick:person.who.name;width:36;height:36}
+                            Photo {highlight:true;uid:person.who.id;nick:person.who.name;width:36;height:36}
                             ColumnLayout {
                                 Layout.fillWidth:true;spacing:1
                                 RowLayout {
@@ -1503,13 +1506,19 @@ ApplicationWindow {
                             x:chosen?0:focused?(screenView.width+gap-(screenView.n-1)*(width+gap))/2+pos*(width+gap):((screenView.cols-count)/2+index%screenView.cols)*(width+gap)
                             y:chosen?0:focused?screenView.height-height:row*(height+gap)
                             color:videoFull?"black":input;radius:videoFull?0:15;clip:true
-                            Image {anchors.fill:parent;anchors.margins:4;visible:tile.screen&&!tile.chosen;source:shots["V"+tile.uid]?.blur||"";smooth:true;opacity:0.6}
+                            Cover {anchors.fill:parent;anchors.margins:4;visible:tile.screen&&!tile.chosen;source:shots["V"+tile.uid]?.blur||"";smooth:true;opacity:0.6}
                             Photo {
                                 uid:tile.uid;nick:tile.modelData.name;highlight:false;initialSize:Math.max(11,width*.38)
                                 visible:!tile.screen&&!tile.cam;anchors.centerIn:parent
                                 width:Math.max(1,Math.min(parent.width*.5,parent.height*.46,112));height:width
                             }
+                            Rectangle {
+                                id:streamMask;visible:false;layer.enabled:picture.layer.enabled
+                                width:picture.width;height:picture.height;radius:Math.max(0,tile.radius-4)
+                            }
                             VideoOutput {
+                                layer.enabled:visible&&!win.videoFull
+                                layer.effect:MultiEffect {maskEnabled:true;maskSource:streamMask}
                                 id:picture;anchors.fill:parent;anchors.margins:videoFull?0:4;visible:!!tile.stream
                                 fillMode:VideoOutput.PreserveAspectFit
                                 function bindVideo(){hub.detachSink(videoSink);clearOutput();if(tile.stream)hub.attach(tile.stream,videoSink)}
@@ -1517,7 +1526,20 @@ ApplicationWindow {
                                 Connections {target:tile;function onStreamChanged(){Qt.callLater(picture.bindVideo)}}
                             }
                             LabelText {visible:tile.screen&&!tile.chosen;anchors.centerIn:parent;font.family:bootstrap.name;font.pixelSize:28;color:shots["V"+tile.uid]?"white":ink;text:tile.uid===me?"\uf301":"\uf341"}
-                            Rectangle {anchors.fill:parent;radius:parent.radius;color:"transparent";border.width:3;border.color:!tile.screen&&speakers.includes(tile.uid)?positive:"transparent"}
+                            Rectangle {
+                                anchors.left:parent.left;anchors.bottom:parent.bottom;anchors.margins:9
+                                readonly property bool controls:tile.chosen&&tile.screen&&tile.uid!==win.me
+                                readonly property int available:Math.max(0,tile.width-(controls?257:18))
+                                visible:!win.videoFull&&available>32&&tile.height>42
+                                radius:9;width:Math.min(available,nameLabel.implicitWidth+20);height:26
+                                color:Qt.alpha(win.surface,.9);border.color:Qt.alpha(win.ink,.1)
+                                LabelText {id:nameLabel;anchors.centerIn:parent;width:parent.width-18
+                                    text:tile.modelData.name||tile.uid;font.pixelSize:13;font.weight:Font.DemiBold;elide:Text.ElideRight}
+                            }
+                            Rectangle {
+                                anchors.fill:parent;radius:tile.radius;color:"transparent";border.width:3
+                                visible:!win.videoFull&&win.speakers.includes(tile.uid);border.color:win.positive
+                            }
                             MouseArea {
                                 anchors.fill:parent;hoverEnabled:true;cursorShape:videoFull&&!hideTools.running?Qt.BlankCursor:Qt.PointingHandCursor
                                 onPositionChanged:hideTools.restart()

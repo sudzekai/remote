@@ -60,6 +60,7 @@ public:
     std::function<void(const QByteArray&)> receive;
     std::function<void()> failed;
     std::function<void(bool,bool,int)> feedback;
+    std::function<void(bool)> congestion;
     RtcTransport(){
         timeout.setSingleShot(true);
         connect(&timeout,&QTimer::timeout,this,[this]{fail();});
@@ -72,6 +73,9 @@ public:
         session=QUuid::createUuid().toString(QUuid::WithoutBraces);
         child=new QProcess(this);
         child->setStandardErrorFile(QProcess::nullDevice());
+        connect(child,&QProcess::bytesWritten,this,[this](qint64){
+            if(child&&child->bytesToWrite()<96000&&congestion)congestion(false);
+        });
         connect(child,&QProcess::readyReadStandardOutput,this,[this]{drain();});
         connect(child,&QProcess::finished,this,[this]{fail();});
         connect(child,&QProcess::errorOccurred,this,[this,token=session](QProcess::ProcessError e){
@@ -82,7 +86,7 @@ public:
         return true;
     }
     void stop(){
-        timeout.stop();online=false;buffer.clear();
+        timeout.stop();online=false;buffer.clear();if(congestion)congestion(false);
         if(!child)return;
         auto p=child;child=nullptr;
         p->disconnect(this);p->closeWriteChannel();
@@ -96,7 +100,9 @@ public:
         if(!online||bytes.isEmpty())return;
         if(bytes[0]=='V'||bytes[0]=='C'){
             if(child->bytesToWrite()>256000)feedback(bytes[0]=='C',false,32);
-            if(child->bytesToWrite()>750000)return;
+            // Apply backpressure before encoding the next frame, never between
+            // an encoded reference frame and its dependents.
+            if(child->bytesToWrite()+bytes.size()>480000&&congestion)congestion(true);
         }
         write(bytes);
     }

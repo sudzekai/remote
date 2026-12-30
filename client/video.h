@@ -10,6 +10,7 @@
 #include <QScreen>
 #include <QPointer>
 #include <QThreadPool>
+#include <mutex>
 #include <QElapsedTimer>
 #include <libyuv.h>
 #include <wels/codec_api.h>
@@ -34,7 +35,7 @@ struct Codec {
         params.iPicWidth=w;params.iPicHeight=h;params.fMaxFrameRate=float(fps);
         params.iRCMode=RC_BITRATE_MODE;params.iTargetBitrate=rate;
         params.iSpatialLayerNum=1;params.iTemporalLayerNum=1;
-        params.bEnableFrameSkip=true;params.uiIntraPeriod=fps;
+        params.bEnableFrameSkip=true;params.uiIntraPeriod=std::max(3,(fps+1)/2);
         params.iMultipleThreadIdc=4;params.iComplexityMode=LOW_COMPLEXITY;
         auto &layer=params.sSpatialLayers[0];
         layer.iVideoWidth=w;layer.iVideoHeight=h;layer.fFrameRate=float(fps);
@@ -93,7 +94,12 @@ struct Codec {
         if(info.iBufferStatus!=1)return {};
         auto &s=info.UsrData.sSystemBuffer;
         if(s.iWidth<1||s.iHeight<1||s.iWidth>2560||s.iHeight>1440)return {};
-        QVideoFrame frame(QVideoFrameFormat({s.iWidth,s.iHeight},QVideoFrameFormat::Format_YUV420P));
+        // libyuv ARGBToI420 uses the limited-range BT.601 matrix at every resolution.
+        QVideoFrameFormat format({s.iWidth,s.iHeight},QVideoFrameFormat::Format_YUV420P);
+        format.setColorSpace(QVideoFrameFormat::ColorSpace_BT601);
+        format.setColorRange(QVideoFrameFormat::ColorRange_Video);
+        format.setColorTransfer(QVideoFrameFormat::ColorTransfer_BT601);
+        QVideoFrame frame(format);
         if(!frame.map(QVideoFrame::WriteOnly))return {};
         for(int i=0;i<3;i++)libyuv::CopyPlane(buffers[i],s.iStride[i!=0],frame.bits(i),frame.bytesPerLine(i),s.iWidth>>(i?1:0),s.iHeight>>(i?1:0));
         frame.unmap();return frame;
@@ -111,7 +117,8 @@ class Video: public QObject {
     QThreadPool pool;
     Codec codec;
     int revision=0,queued=0,height=1080,fps=60,frames=0;
-    qint64 last=-1000,mark=0;
+    qint64 mark=0;
+    bool recovering=false;
     QElapsedTimer clock;
 public:
     std::function<void(QImage)> thumbnail;
@@ -121,7 +128,7 @@ public:
     }
     bool sharing=false;
     std::atomic<int> maxHeight{1440},maxFPS{60},maxRate{20000000},targetRate{4000000};
-    std::atomic<bool> wanted{false},forceKey{false};
+    std::atomic<bool> wanted{false},forceKey{false},congested{false};
     qint64 lastSlow=-3000,lastIncrease=0;
     void audience(bool value){
         if(value&&!wanted)forceKey=true;
@@ -142,7 +149,7 @@ public:
         }
     }
     QByteArray compress(const QImage &frame,int h,int fr,int ceiling,qint64 now){
-        if(!wanted)return {};
+        if(!wanted||congested)return {};
         if(forceKey.exchange(false)&&codec.enc)codec.enc->ForceIntraFrame(true);
         const auto bitrate=std::min({ceiling,maxRate.load(),targetRate.load(),20000000});
         return codec.encode(frame,std::min(h,maxHeight.load()),std::min(fr,maxFPS.load()),bitrate,now);
@@ -158,22 +165,59 @@ public:
         stop();height=std::clamp(rows,240,1440);fps=std::clamp(fr,5,60);
         targetRate=std::min(maxRate.load(),height>=1080?6000000:3000000);
         clock.start();mark=frames=0;
-        auto inflight=std::make_shared<std::atomic_int>(0);
-        sharing=capture.start(index,fr,[this,inflight,seq=revision,h=height,r=20000000,fr,previous=qint64(-1000)](QImage frame) mutable {
-            if(inflight->load()>=3)return;
-            auto now=clock.elapsed();
-            if(now-previous<1000/std::min(fr,maxFPS.load())-1)return;
-            previous=now;++*inflight;
-            pool.start([this,frame,now,seq,h,r,fr,inflight]{
-                auto data=compress(frame,h,fr,r,now);
-                QMetaObject::invokeMethod(this,[this,seq,data,now,w=codec.w,rows=codec.h,frame,inflight]{
-                    --*inflight;
+        struct Pending {
+            std::atomic_bool preview{};
+            std::atomic_int outgoing{};
+            std::mutex lock;
+            bool encoding=false;
+            QImage latest;
+            qint64 timestamp=0;
+        };
+        auto pending=std::make_shared<Pending>();
+        sharing=capture.start(index,fr,[this,pending,seq=revision,h=height,fr,previous=qint64(-1000)](QImage frame) mutable {
+            const auto now=clock.elapsed();
+            const int limit=maxFPS.load();
+            if(limit<fr&&now-previous<1000/std::max(limit,1)-2)return;
+            previous=now;
+            // Presentation never waits for the encoder. Bound outstanding work
+            // separately so a busy UI cannot build up a queue of raw frames.
+            if(!pending->preview.exchange(true)){
+                QMetaObject::invokeMethod(this,[this,pending,seq,frame]{
+                    pending->preview=false;
+                    if(seq!=revision)return;
+                    if(thumbnail){auto cb=std::move(thumbnail);thumbnail={};cb(frame);}
+                    if(sink)sink->setVideoFrame(QVideoFrame(frame));
+                },Qt::QueuedConnection);
+            }
+            if(!wanted||congested)return;
+            {
+                std::lock_guard lock(pending->lock);
+                pending->latest=std::move(frame);
+                pending->timestamp=now;
+                if(pending->encoding)return;
+                pending->encoding=true;
+            }
+            pool.start([this,seq,h,fr,pending]{
+              for(;;){
+                QImage current;
+                qint64 now;
+                {
+                    std::lock_guard lock(pending->lock);
+                    if(pending->latest.isNull()){pending->encoding=false;return;}
+                    current.swap(pending->latest);
+                    now=pending->timestamp;
+                }
+                if(pending->outgoing>=2)continue;
+                auto data=compress(current,h,fr,20000000,now);
+                ++pending->outgoing;
+                QMetaObject::invokeMethod(this,[this,seq,data,now,w=codec.w,rows=codec.h,pending]{
+                    --pending->outgoing;
                     if(seq!=revision)return;
                     if(data=="error"){emit failed("Ошибка кодирования H.264");return;}
-                    if(thumbnail)sample(QVideoFrame(frame));if(sink&&now-last>=66){sink->setVideoFrame(QVideoFrame(frame));last=now;}
                     if(!data.isEmpty()){emit packet(data);++frames;}
                     if(now-mark>=1000){emit stats(QString("%1 × %2   ·   %3 FPS").arg(w).arg(rows).arg(qRound(frames*1000./(now-mark))));mark=now;frames=0;}
                 });
+              }
             });
         },[this,seq=revision](QString error){
             QMetaObject::invokeMethod(this,[this,seq,error]{if(seq==revision)emit failed(error);},Qt::QueuedConnection);
@@ -221,12 +265,23 @@ public:
     void stop(){
         wanted=false;targetRate=2000000;lastSlow=-3000;lastIncrease=0;thumbnail={};sharing=false;++revision;
         if(camera){camera->stop();session.reset();camera.reset();}
-        queued=0;last=-1000;capture.stop();
+        queued=0;recovering=false;congested=false;capture.stop();
         pool.clear();pool.start([this]{codec.reset();});
         if(sink)sink->setVideoFrame({});
     }
     void receive(QByteArray data){
-        if(sharing||queued>8||data.size()<4)return;
+        if(sharing||data.size()<4)return;
+        // Don't discard arbitrary P-frames. On sustained overload discard
+        // the broken chain until an Annex B IDR arrives.
+        if(queued>=16)recovering=true;
+        if(recovering){
+            bool idr=false;
+            for(qsizetype pos=1;(pos=data.indexOf(QByteArrayView("\0\0\1",3),pos))>=0;pos+=3){
+                if(pos+3<data.size()&&(data[pos+3]&31)==5){idr=true;break;}
+            }
+            if(!idr||queued>=18)return;
+            recovering=false;
+        }
         ++queued;
         pool.start([this,data,seq=revision]{
             auto frame=codec.decode(data);

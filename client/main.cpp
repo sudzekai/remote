@@ -309,6 +309,7 @@ public:
         rtc.signalServer=[this](QVariantMap data){if(joined)send(data);};
         rtc.receive=[this](const QByteArray &packet){receiveMedia(packet);};
         rtc.feedback=[this](bool cam,bool key,int loss){(cam?webcam:video).feedback(key,loss);};
+        rtc.congestion=[this](bool busy){video.congested=busy;webcam.congested=busy;};
         rtc.failed=[this]{if(joined)emit mediaFailed();};
         auto transport=[this](const QByteArray &data){
             if(joined&&!data.isEmpty()&&(data[0]!='S'||video.wanted))rtc.publish(data);

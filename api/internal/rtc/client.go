@@ -104,7 +104,7 @@ func (c *Client) read(t *w.TrackRemote, _ *w.RTPReceiver) {
 			c.receive(id, p.Payload)
 		}
 	}
-	builder := samplebuilder.New(512, &codecs.H264Packet{}, 90000, samplebuilder.WithMaxTimeDelay(120*time.Millisecond))
+	builder := samplebuilder.New(2048, &codecs.H264Packet{}, 90000, samplebuilder.WithMaxTimeDelay(95*time.Millisecond))
 	var lastPLI time.Time
 	for {
 		p, _, e := t.ReadRTP()
@@ -113,7 +113,7 @@ func (c *Client) read(t *w.TrackRemote, _ *w.RTPReceiver) {
 		}
 		builder.Push(p)
 		for sample := builder.Pop(); sample != nil; sample = builder.Pop() {
-			if sample.PrevDroppedPackets > 0 && time.Since(lastPLI) > time.Second {
+			if sample.PrevDroppedPackets > 0 && time.Since(lastPLI) >= 600*time.Millisecond {
 				lastPLI = time.Now()
 				_ = c.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(t.SSRC())}})
 			}
