@@ -169,27 +169,11 @@ func (p *peer) setLimit(q request) {
 			other.screen = false
 		case "text":
 			other.discardExpired(time.Time{})
-			if other.transfer.upload {
-				other.fileError()
-			}
 			p.broadcast(wire(M{"op": "typing", "id": q.Target, "value": false}))
 		}
 	}
 	p.result(q.Op, "Ограничения обновлены", true)
 	p.presence()
-}
-func (s *space) discardFile(m M) {
-	for _, m := range entries(m) {
-		if id, ok := m["file"].(string); ok && id != "" {
-			for _, other := range s.online {
-				if other.transfer.id == id {
-					other.fileError()
-				}
-			}
-			s.eraseFile(m)
-		}
-	}
-
 }
 func (p *peer) removeMessage(mid string) {
 	for i, m := range p.db.History {
@@ -206,7 +190,7 @@ func (p *peer) removeMessage(mid string) {
 			p.result("deleteMessage", "Ошибка записи", false)
 			return
 		}
-		p.discardFile(m)
+		p.eraseFile(m)
 		p.broadcast(wire(M{"op": "removed", "mid": mid}))
 		return
 	}
@@ -237,14 +221,13 @@ func (p *peer) removeAccount(id string, self bool) {
 	}
 	if t := p.online[id]; t != nil {
 		delete(p.online, id)
-		t.transfer.clear()
 		t.send(wire(M{"op": "accountDeleted"}))
 		t.send(nil)
 	}
 	os.Remove(p.root + "banners/" + id + ".jpg")
 	os.Remove(p.root + "avatars/" + id + ".jpg")
 	for _, m := range removed {
-		p.discardFile(m)
+		p.eraseFile(m)
 	}
 	p.broadcast(wire(M{"op": "userDeleted", "id": id}))
 	p.presence()
@@ -325,6 +308,40 @@ func (p *peer) moderate(q request) bool {
 		}
 	default:
 		return false
+	}
+	return true
+}
+
+func (p *peer) manageMember(q request) bool {
+	s := p.space
+	if !s.isAdmin(p.id) {
+		return false
+	}
+
+	u, ok := s.db.Users[q.Target]
+	if !ok || q.Target == *admin || q.Target == p.id || (u.Admin && p.id != *admin) {
+		return false
+	}
+	if q.Op != "kick" {
+		previous := u
+		u.Banned = q.Op == "ban"
+		if u.Banned {
+			u.Admin = false
+		}
+		s.db.Users[q.Target] = u
+		if s.save() != nil {
+			s.db.Users[q.Target] = previous
+			events.record("error", s.id, p.id, "moderation", "ошибка записи")
+			return false
+		}
+	}
+	if t := s.online[q.Target]; t != nil && q.Op != "unban" {
+		delete(s.online, q.Target)
+		t.voice = false
+		t.screen = false
+		t.camera = false
+		s.visit(q.Target)
+		t.Close()
 	}
 	return true
 }

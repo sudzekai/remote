@@ -1,6 +1,7 @@
 #pragma once
 #include "markdown.h"
 #include <QQuickPaintedItem>
+#include <QImage>
 
 namespace Chat {
 class ChatView : public QQuickPaintedItem {
@@ -45,6 +46,10 @@ signals:
     void openLink(QString url);
     void copied();
 private:
+    void itemChange(ItemChange, const ItemChangeData &) override;
+    void drawPage(QPainter *);
+    void rebuild();
+    QImage frame;
     struct Page;
     std::unique_ptr<Page> page;
     Tree tree;

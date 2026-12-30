@@ -14,8 +14,10 @@ $release=Join-Path $Work "releases/$v"
 $archive='Remote-Windows-x64.zip'
 if(!$Deploy){
  $utf8=[Text.UTF8Encoding]::new($false,$true)
- foreach($file in 'client/Main.qml','client/transfers.inc','client/main.cpp','api/web/attachments.js','api/web/winter.js','api/web/app.js','api/web/index.html'){
-  $ui=[IO.File]::ReadAllText("$root/$file",$utf8)
+ $uiFiles = Get-ChildItem "$root/client/ui","$root/client/app","$root/client/chat" -Recurse -File -Include *.qml,*.cpp,*.h
+ $uiFiles += Get-Item "$root/client/Main.qml","$root/client/main.cpp","$root/api/web/attachments.js","$root/api/web/winter.js","$root/api/web/app.js","$root/api/web/index.html"
+ foreach($file in $uiFiles.FullName){
+  $ui=[IO.File]::ReadAllText($file,$utf8)
   if($ui -cmatch '\uFFFD|(?:[РС][\u0400-\u045f\u2010-\u203a°·…]){3}|В·|Г—|вЂ|\u0432\u20AC\u2019'){throw "Invalid UI text in $file"}
  }
  $stage=Join-Path $Work 'ship/Remote-Windows-x64'

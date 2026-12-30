@@ -148,7 +148,7 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 	if !strings.Contains(formats[kind], "|"+ext+"|") {
 		kind = "file"
 	}
-	if !p.fits(size, nil) {
+	if !p.fits(size) {
 		http.Error(w, "Превышен размер файла или квота сервера", 413)
 		return
 	}
@@ -191,7 +191,7 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(201)
 }
 func (p *peer) publishFiles(m M, keys []string) bool {
-	if len(keys) > 5 || len(keys) == 0 || p.restricted("text") || p.used()+p.reserved(nil) > int64(p.limits().QuotaMB)<<20 {
+	if len(keys) > 5 || len(keys) == 0 || p.restricted("text") || p.used()+p.reserved() > int64(p.limits().QuotaMB)<<20 {
 		return false
 	}
 	seen := map[string]bool{}

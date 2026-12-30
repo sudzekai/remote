@@ -39,7 +39,7 @@ func TestAttachmentBatch(t *testing.T) {
 	for _, k := range keys {
 		req("PUT", k, "abcd", 201)
 	}
-	if len(s.db.History) != 0 || s.reserved(nil) != 20 {
+	if len(s.db.History) != 0 || s.reserved() != 20 {
 		t.Fatal("draft leaked")
 	}
 	req("PUT", newID(), "abcd", 409)

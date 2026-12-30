@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -128,8 +129,11 @@ func TestRestrictionsAndRemoval(t *testing.T) {
 	command(guest, request{Op: "camera", Value: true})
 	command(guest, request{Op: "share", Value: true})
 	command(guest, request{Op: "chat", Text: "blocked"})
-	command(guest, request{Op: "putFile", Name: "x", Size: 2})
-	if guest.voice || guest.screen || guest.camera || guest.transfer.file != nil || len(s.db.History) != 1 {
+	upload := httptest.NewRequest("PUT", "/", strings.NewReader("ab"))
+	upload.Header.Set("X-File-Name", "x")
+	response := httptest.NewRecorder()
+	guest.serveFile(response, upload, newID())
+	if guest.voice || guest.screen || guest.camera || response.Code != 403 || len(guest.drafts) != 0 || len(s.db.History) != 1 {
 		t.Fatal("restriction bypass")
 	}
 	limit("text", 0)

@@ -70,7 +70,7 @@ func TestRoom(t *testing.T) {
 	defer b.Close()
 	expect(b, "welcome")
 	members := expect(b, "people")
-	if len(members["list"].([]any)) != 2 || len(members["offline"].([]any)) != 0 {
+	if len(members["list"].([]any)) != 2 || len(members["offlineMembers"].([]any)) != 0 {
 		t.Fatal("online membership")
 	}
 	dup := connect("guest2", "guest")
@@ -79,7 +79,7 @@ func TestRoom(t *testing.T) {
 	fmt.Fprintln(b, `{"op":"rename","name":"Invalid"}`)
 	fmt.Fprintln(b, `{"op":"voice","value":true}`)
 	voiceState := expect(b, "people")
-	if len(voiceState["list"].([]any)) != 2 || len(voiceState["offline"].([]any)) != 0 || voiceState["list"].([]any)[0].(map[string]any)["voice"] != true {
+	if len(voiceState["list"].([]any)) != 2 || len(voiceState["offlineMembers"].([]any)) != 0 || voiceState["list"].([]any)[0].(map[string]any)["voice"] != true {
 		t.Fatal("voice membership")
 	}
 	if voiceState["name"] != "Room" {
@@ -117,8 +117,9 @@ func TestRoom(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		state := expect(a, "people")
 		if len(state["list"].([]any)) == 1 {
-			offline := state["offline"].([]any)
-			if len(offline) != 0 || len(state["offlineMembers"].([]any)) != 0 {
+			_, hasOffline := state["offline"]
+			_, hasStream := state["stream"]
+			if hasOffline || hasStream || len(state["offlineMembers"].([]any)) != 0 {
 				t.Fatal("banned member visible")
 			}
 			return

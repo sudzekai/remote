@@ -171,7 +171,7 @@ func (j *journal) maintain() {
 }
 func auditAction(q request, room, user string) {
 	switch q.Op {
-	case "putFile", "getFile", "cancelFile", "password", "color", "nickname", "avatar", "deaf", "voice", "mute", "share", "camera", "chat", "kick", "ban", "unban", "deleteSelf", "deleteMessage", "limit", "invite", "createAccount", "deleteAccount", "admin":
+	case "password", "color", "nickname", "avatar", "deaf", "voice", "mute", "share", "camera", "chat", "kick", "ban", "unban", "deleteSelf", "deleteMessage", "limit", "invite", "createAccount", "deleteAccount", "admin":
 		result := "запрос"
 		switch q.Op {
 		case "voice", "mute", "deaf", "camera", "share":

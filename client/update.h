@@ -46,7 +46,7 @@ class Updates:public QObject {
         job.start(helper,args);
     }
 public:
-    Updates(){
+    explicit Updates(bool autoCheck=true){
         connect(&job,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){
             if(e==QProcess::FailedToStart)fail("Не удалось запустить RemoteUpdate.exe");
         });
@@ -70,6 +70,7 @@ public:
         });
         connect(&periodicCheck,&QTimer::timeout,this,&Updates::check);
         periodicCheck.setTimerType(Qt::PreciseTimer);
+        if(!autoCheck)return;
         periodicCheck.start(5*60*1000);
         QTimer::singleShot(0,this,&Updates::check);
     }
@@ -79,7 +80,7 @@ public:
     QString status()const{return message;}
     QString notes()const{
         QFile file(root+"/CHANGELOG.md");
-        file.open(QIODevice::ReadOnly);
+        if(!file.open(QIODevice::ReadOnly))return changes;
         return (changes.isEmpty()?QString():changes+"\n\n")+QString::fromUtf8(file.readAll());
     }
     bool busy()const{return running;}

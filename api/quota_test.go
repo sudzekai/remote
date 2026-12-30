@@ -11,7 +11,7 @@ func TestQuota(t *testing.T) {
 	h := testCatalog(s)
 	l := storageLimits{1, 2, 7, 3}
 	h.manage(request{Op: "storage", Server: s.id, Storage: l})
-	if s.limits() != l || s.fits(1048577, nil) {
+	if s.limits() != l || s.fits(1048577) {
 		t.Fatal("limits")
 	}
 	id := newID()
@@ -22,8 +22,8 @@ func TestQuota(t *testing.T) {
 	if len(s.db.History[1]["digest"].(string)) != 64 || s.used() != 5 {
 		t.Fatal("index")
 	}
-	s.online["u"] = &peer{transfer: transfer{upload: true, size: 1 << 20}}
-	if s.fits(1<<20, nil) {
+	s.online["u"] = &peer{drafts: map[string]*stagedFile{"u": {meta: M{"size": 1 << 20}}}}
+	if s.fits(1 << 20) {
 		t.Fatal("reserve")
 	}
 	delete(s.online, "u")

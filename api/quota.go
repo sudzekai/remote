@@ -30,22 +30,20 @@ func (s *space) used() int64 {
 	}
 	return total
 }
-func (s *space) fits(n int64, except *peer) bool {
+func (s *space) fits(n int64) bool {
 	l := s.limits()
 	if n > int64(l.MaxMB)<<20 {
 		return false
 	}
-	return n+s.reserved(except)+s.used() <= int64(l.QuotaMB)<<20
+	return n+s.reserved()+s.used() <= int64(l.QuotaMB)<<20
 }
-func (s *space) reserved(except *peer) int64 {
+func (s *space) reserved() int64 {
 	var n int64
 	for _, p := range s.online {
 		for _, d := range p.drafts {
 			n += number(d.meta["size"])
 		}
-		if p != except && p.transfer.upload {
-			n += p.transfer.size
-		}
+
 	}
 	return n
 }
@@ -129,16 +127,6 @@ func (s *space) clean(l storageLimits, ids []string, now time.Time) string {
 	}
 	for _, m := range remove {
 		s.eraseFile(m)
-	}
-	for _, p := range s.online {
-		if !p.transfer.upload && p.transfer.file != nil {
-			for _, m := range remove {
-				if m["file"] == p.transfer.id {
-					p.fileError()
-					break
-				}
-			}
-		}
 	}
 	s.broadcast(wire(M{"op": "reloadChat", "history": next, "storage": l}))
 	return "Хранилище обновлено"

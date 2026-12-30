@@ -1,0 +1,68 @@
+#include "bridge.h"
+
+Bridge::~Bridge() {cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
+
+qint64 Bridge::monotonicMs() const { return GetTickCount64(); }
+
+void Bridge::keepAwake(bool enable) {
+    if(awake==enable)return;
+    if(SetThreadExecutionState(ES_CONTINUOUS|(enable?(ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED):0)))
+        awake=enable;
+}
+
+Bridge::Bridge(Tray &controller, const QString &dataDir)
+    : settings(dataDir+"/Remote.ini",QSettings::IniFormat),
+      accounts(dataDir+"/Accounts.ini",QSettings::IniFormat),
+      tray(controller) {
+    connect(&mediaDevices,&QMediaDevices::audioInputsChanged,this,[this]{
+        inputs=QMediaDevices::audioInputs();
+        emit devicesChanged(false,true);
+    });
+    connect(&mediaDevices,&QMediaDevices::audioOutputsChanged,this,[this]{
+        outputs=QMediaDevices::audioOutputs();
+        auto d=outputs.value(savedDevice(true)-1);
+        bool ok=audio.selectOutput(d)&&preview.selectOutput(d);
+        emit devicesChanged(true,ok);
+    });
+    previews.setMaxThreadCount(2);
+    auto screensChanged=[this]{emit displaysChanged();};
+    connect(qGuiApp,&QGuiApplication::screenAdded,this,screensChanged);
+    connect(qGuiApp,&QGuiApplication::screenRemoved,this,screensChanged);
+    connect(qGuiApp,&QGuiApplication::primaryScreenChanged,this,screensChanged);
+    endAlert.setSingleShot(true);
+    connect(&endAlert,&QTimer::timeout,this,[this]{alerts.leave();});
+    configureKeys();
+    connect(&keyPoll,&QTimer::timeout,this,[this]{
+        if(!joined)return;
+        for(int i=0;i<3;i++){
+            bool on=Audio::pressed(keys[i]);
+            if(on!=held[i]){held[i]=on;if(on||i==2)emit shortcut(i,on);}
+        }
+    });
+    keyPoll.start(20);
+    preparation.setMaxThreadCount(2);
+    net.setAutoDeleteReplies(true);
+    auto out=outputs.value(savedDevice(true)-1);
+    audio.selectOutput(out);preview.selectOutput(out);
+    for(auto a:{&audio,&preview}){
+        a->setMaster(sound("master",100));
+        a->setInputLevels(sound("gain",100),sound("gate",-70));
+    }
+    rtc.signalServer=[this](QVariantMap data){if(joined)send(data);};
+    rtc.receive=[this](const QByteArray &packet){receiveMedia(packet);};
+    rtc.feedback=[this](bool cam,bool key,int loss){(cam?webcam:video).feedback(key,loss);};
+    rtc.congestion=[this](bool busy){video.congested=busy;webcam.congested=busy;};
+    rtc.failed=[this]{if(joined)emit mediaFailed();};
+    auto transport=[this](const QByteArray &data){
+        if(joined&&!data.isEmpty()&&(data[0]!='S'||video.wanted))rtc.publish(data);
+    };
+    connect(&audio,&Audio::packet,this,transport);
+    connect(&video,&Video::packet,this,transport);
+    connect(&webcam,&Video::packet,this,transport);
+    connect(&webcam,&Video::failed,this,[this](QString reason){stopCamera();emit note(reason);});
+    connect(&video,&Video::stats,this,&Bridge::stats);
+    connect(&audio,&Audio::failed,this,[this]{emit note("Звук источника недоступен");});
+    connect(&video,&Video::failed,this,[this](QString why){stopShare();emit note(why);});
+    connect(&heartbeat,&QTimer::timeout,this,[this]{if(socket){pingTime.start();socket->write("{\"op\":\"ping\"}\n");}});
+    connect(&deadline,&QTimer::timeout,this,[this]{closeRoom("Сервер не отвечает");});
+}

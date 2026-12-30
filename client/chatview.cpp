@@ -3,91 +3,17 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QPainter>
+#include <QQuickWindow>
+#include <QThread>
 #include <QRegularExpression>
 #include <QTextLayout>
 #include <QTextCharFormat>
 #include <cmath>
 
+#include "chat/format.h"
 namespace Chat {
+using namespace Format;
 namespace {
-constexpr int Spoil=QTextFormat::UserProperty+1,Badge=Spoil+1;
-struct Ink {
-    QColor text,dim,line,accent,positive,negative;
-    QFont base{"Segoe UI"},mono{"Consolas"};
-    explicit Ink(const QVariantMap &p){
-        auto get=[&](QString k){return p.value(k).value<QColor>();};
-        text=get("ink");dim=get("dim");line=get("line");accent=get("accent");
-        positive=get("positive");negative=get("negative");
-        base.setPixelSize(14);mono.setPixelSize(14);
-    }
-};
-QColor alpha(QColor c,qreal a){c.setAlphaF(a);return c;}
-struct Rich {
-    QString text;
-    QList<QTextLayout::FormatRange> spans;
-    void add(QString s,const QTextCharFormat &style){
-        if(s.isEmpty())return;
-        if(!spans.empty()&&spans.back().format==style)spans.back().length+=s.size();
-        else spans.append({int(text.size()),int(s.size()),style});
-        text+=s;
-    }
-};
-QString raw(const Node &n){
-    QString out=n.kind==Kind::Break?" ":n.text;
-    for(const auto &c:n.children)out+=raw(c);
-    return out;
-}
-// Mathematical notation without executing TeX commands.
-void math(Rich &r,QString t,QTextCharFormat f){
-    f.setFontFamilies({"Cambria Math","Segoe UI"});
-    static const QHash<QString,QString> names={
-        {"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"epsilon","ε"},{"theta","θ"},{"mu","μ"},
-        {"rho","ρ"},{"sigma","σ"},{"omega","ω"},{"lambda","λ"},{"pi","π"},{"phi","φ"},{"tau","τ"},
-        {"Delta","Δ"},{"Omega","Ω"},{"Sigma","Σ"},{"sum","∑"},{"prod","∏"},{"int","∫"},{"infty","∞"},
-        {"times","×"},{"cdot","·"},{"pm","±"},{"le","≤"},{"ge","≥"},{"leq","≤"},{"geq","≥"},{"neq","≠"},
-        {"approx","≈"},{"to","→"},{"rightarrow","→"},{"partial","∂"},{"in","∈"},{"forall","∀"},{"sqrt","√"},
-        {"div","÷"},{"sin","sin"},{"cos","cos"},{"log","log"},{"lim","lim"},{"tan","tan"},{"ln","ln"}};
-    static const QRegularExpression cmd(R"(\\([A-Za-z]+))"),frac(R"(\\frac\{([^{}]{1,96})\}\{([^{}]{1,96})\})"),
-        index(R"(([\^_])(?:\{([^{}]{1,120})\}|([^\s{}])))");
-    QString out;int prev=0;auto it=cmd.globalMatch(t);
-    while(it.hasNext()){
-        auto m=it.next();out+=t.mid(prev,m.capturedStart()-prev)+names.value(m.captured(1),m.captured());
-        prev=m.capturedEnd();
-    }
-    t=out+t.mid(prev);t.replace(frac,"^{\\1}⁄_{\\2}");
-    it=index.globalMatch(t);prev=0;
-    while(it.hasNext()){
-        auto m=it.next();r.add(t.mid(prev,m.capturedStart()-prev),f);
-        auto part=f;part.setVerticalAlignment(m.captured(1)=="^"?QTextCharFormat::AlignSuperScript:QTextCharFormat::AlignSubScript);
-        r.add(m.captured(2)+m.captured(3),part);prev=m.capturedEnd();
-    }
-    r.add(t.mid(prev),f);
-}
-Rich highlight(const Node &n,const Ink &ink){
-    Rich r;r.text=n.text;
-    if(r.text.endsWith('\n'))r.text.chop(1);
-    auto lang=n.meta.toLower();
-    if(lang.isEmpty()||lang=="text"||lang=="plain"||lang=="txt")return r;
-    static const QRegularExpression cTokens(R"rx(//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60[^\x60]*\x60|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|[A-Za-z_]\w*)rx");
-    static const QRegularExpression hashTokens(R"rx(#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*)rx");
-    static const QRegularExpression sqlTokens(R"rx(--[^\n]*|'[^']*'|"[^"]*"|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*)rx");
-    static const QSet<QString> words=[]{
-        auto w=QString("if else elif then end for while in of do switch match case break continue return throw try except catch finally const let var function func fn def async await yield void int string bool float double auto new this self class public private static using namespace struct type enum package from import export include true false null nil none not and or is as with pass go defer range interface extends implements default select where join inner left right order group by insert into values update set delete create table limit distinct on use mut pub impl mod use echo fi done local").split(' ');
-        return QSet<QString>(w.begin(),w.end());
-    }();
-    static const QSet<QString> hashLang={"py","python","rb","ruby","bash","sh","shell","yaml","yml","toml","powershell","ps1"};
-    auto it=(hashLang.contains(lang)?hashTokens:lang=="sql"?sqlTokens:cTokens).globalMatch(r.text);
-    while(it.hasNext()){
-        auto m=it.next();auto s=m.captured();QTextCharFormat f;
-        if(s.startsWith('/')||s.startsWith('#')||s.startsWith("--"))f.setForeground(ink.dim);
-        else if(s.front().isDigit())f.setForeground(ink.negative);
-        else if(!s.front().isLetterOrNumber()&&s.front()!='_')f.setForeground(ink.positive);
-        else if(words.contains(s.toLower())){f.setForeground(ink.accent);f.setFontWeight(QFont::Bold);}
-        else continue;
-        r.spans.append({int(m.capturedStart()),int(m.capturedLength()),f});
-    }
-    return r;
-}
 struct Run {QPointF pos;std::unique_ptr<QTextLayout> layout;int start,area;};
 struct Decoration { QRectF box; QColor color; qreal radius; int area; };
 struct Region {
@@ -316,7 +242,7 @@ void ChatView::invalidate(){
     pending=true;
     // Keep virtualized list geometry current even before the next scene-graph
     // frame, including a minimized window. Coalesce bindings in the same turn.
-    QMetaObject::invokeMethod(this,[this]{if(pending)updatePolish();},Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this,[this]{if(pending)rebuild();},Qt::QueuedConnection);
 }
 void ChatView::setSource(const QString &v){
     if(text==v)return;
@@ -325,19 +251,47 @@ void ChatView::setSource(const QString &v){
 }
 void ChatView::setPalette(const QVariantMap &v){if(colors!=v){colors=v;invalidate();emit paletteChanged();}}
 void ChatView::setMembers(const QVariantMap &v){if(users!=v){users=v;if(text.contains('@'))invalidate();emit membersChanged();}}
-void ChatView::setOffset(qreal v){if(top!=v){top=v;update();emit offsetChanged();}}
+void ChatView::setOffset(qreal v){if(top!=v){top=v;polish();emit offsetChanged();}}
 void ChatView::geometryChange(const QRectF &r,const QRectF &old){
     QQuickPaintedItem::geometryChange(r,old);if(old.width()!=r.width())invalidate();
+    if(old.size()!=r.size())polish();
 }
-void ChatView::updatePolish(){
+void ChatView::itemChange(ItemChange change,const ItemChangeData &data){
+    QQuickPaintedItem::itemChange(change,data);
+    if(change==ItemDevicePixelRatioHasChanged||change==ItemSceneChange)polish();
+}
+void ChatView::rebuild(){
     pending=false;drag=-1;
     page=std::make_unique<Page>(*this);
     if(tree&&width()>0)page->block(*tree);
     setImplicitHeight(qMax(0.,page->y-4));
-    update();emit layoutChanged();
+    polish();emit layoutChanged();
 }
 QString ChatView::plain()const{return page?page->plain:QString();}
+// Keep cached QTextLayout objects, font engines and hit testing on the GUI
+// thread. The scene graph only receives pixels for the current viewport.
+void ChatView::updatePolish(){
+    Q_ASSERT(QThread::currentThread()==thread());
+    if(pending)rebuild();
+    const qreal scale=window()?window()->effectiveDevicePixelRatio():1.;
+    const QSize pixels(qCeil(width()*scale),qCeil(height()*scale));
+    if(!page||(page->runs.empty()&&page->decorations.empty())||pixels.isEmpty()){
+        frame=QImage();
+    }else{
+        if(frame.size()!=pixels)frame=QImage(pixels,QImage::Format_ARGB32_Premultiplied);
+        if(!frame.isNull()){
+            frame.setDevicePixelRatio(scale);
+            frame.fill(Qt::transparent);
+            QPainter painter(&frame);
+            drawPage(&painter);
+        }
+    }
+    update();
+}
 void ChatView::paint(QPainter *p){
+    if(!frame.isNull())p->drawImage(QPointF(),frame);
+}
+void ChatView::drawPage(QPainter *p){
     if(!page)return;
     p->save();p->translate(0,-top);p->setRenderHint(QPainter::Antialiasing);
     auto &ink=page->ink;
@@ -383,7 +337,7 @@ void ChatView::mousePressEvent(QMouseEvent *e){
             dragX=a.shift=qBound(0.,(pressed.x()-a.clip.x()-w/2)*a.limit/qMax(1.,a.clip.width()-w),a.limit);
         }
     }
-    anchor=cursor=h.pos;update();
+    anchor=cursor=h.pos;polish();
 }
 void ChatView::mouseMoveEvent(QMouseEvent *e){
     if(!page)return;
@@ -392,7 +346,7 @@ void ChatView::mouseMoveEvent(QMouseEvent *e){
         auto &a=page->regions[drag];
         a.shift=qBound(0.,dragX+(pt.x()-pressed.x())*a.limit/qMax(1.,a.bar().width()-a.thumb().width()),a.limit);
     }else if(anchor>=0)cursor=page->hit(pt).pos;
-    update();
+    polish();
 }
 void ChatView::mouseReleaseEvent(QMouseEvent *e){
     if(!page)return;
@@ -409,7 +363,7 @@ void ChatView::mouseDoubleClickEvent(QMouseEvent *e){
     if(anchor<0)return;
     while(anchor>0&&!page->plain[anchor-1].isSpace())--anchor;
     while(cursor<page->plain.size()&&!page->plain[cursor].isSpace())++cursor;
-    update();
+    polish();
 }
 void ChatView::hoverMoveEvent(QHoverEvent *e){
     if(!page)return;
@@ -420,7 +374,7 @@ void ChatView::hoverMoveEvent(QHoverEvent *e){
 void ChatView::hoverLeaveEvent(QHoverEvent *){hovered.clear();emit hoverChanged();}
 void ChatView::keyPressEvent(QKeyEvent *e){
     if(!page)return;
-    if(e->matches(QKeySequence::SelectAll)){anchor=0;cursor=page->plain.size();update();}
+    if(e->matches(QKeySequence::SelectAll)){anchor=0;cursor=page->plain.size();polish();}
     else if(e->matches(QKeySequence::Copy)&&anchor>=0&&cursor>=0&&anchor!=cursor)
         QGuiApplication::clipboard()->setText(page->plain.mid(qMin(anchor,cursor),qAbs(anchor-cursor)));
     else e->ignore();
@@ -431,7 +385,7 @@ void ChatView::wheelEvent(QWheelEvent *e){
     auto delta=e->pixelDelta().isNull()?e->angleDelta():e->pixelDelta();
     int dx=delta.x()?delta.x():e->modifiers().testFlag(Qt::ShiftModifier)?delta.y():0;
     for(auto &a:page->regions)if(dx&&a.limit>0&&a.clip.contains(e->position()+QPointF(0,top))){
-        a.shift=qBound(0.,a.shift-dx,a.limit);update();e->accept();return;
+        a.shift=qBound(0.,a.shift-dx,a.limit);polish();e->accept();return;
     }
 }
 }

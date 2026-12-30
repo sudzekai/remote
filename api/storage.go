@@ -24,7 +24,6 @@ type space struct {
 	db       state
 	mu       sync.Mutex
 	online   map[string]*peer
-	stream   string
 	deleted  bool
 	sql      *sql.DB
 }

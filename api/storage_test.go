@@ -104,8 +104,9 @@ func TestMigration(t *testing.T) {
 			os.MkdirAll("files", 0700)
 			os.WriteFile(filepath.Join("files", secondID), []byte("private"), 0600)
 			second.db.History = []M{{"file": secondID}}
-			other.startFile(request{Op: "getFile", Target: secondID})
-			if other.transfer.file != nil {
+			response := httptest.NewRecorder()
+			other.serveFile(response, httptest.NewRequest("GET", "/", nil), secondID)
+			if response.Code != http.StatusNotFound {
 				t.Fatal("cross-room download")
 			}
 			var jpg bytes.Buffer

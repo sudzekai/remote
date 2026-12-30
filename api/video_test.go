@@ -49,7 +49,7 @@ func TestConcurrentStreams(t *testing.T) {
 		t.Fatal("deaf viewer received audio")
 	}
 	s.online["one"].handle(wire(M{"op": "voice", "value": false}))
-	if s.online["one"].camera || s.online["one"].screen || !s.online["two"].camera || s.stream != "two" {
+	if s.online["one"].camera || s.online["one"].screen || !s.online["two"].camera || !s.online["two"].screen {
 		t.Fatal("leave")
 	}
 }
