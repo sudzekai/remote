@@ -25,6 +25,10 @@ Windows x64, Qt Quick 6.12.1, C++20 и Go 1.26. Сервер работает н
 ## Сборка на Windows
 
 Нужны MSVC x64, актуальный Windows SDK с C++/WinRT, Qt 6.12.1 с Qt Quick, Network и Multimedia, Ninja, CMake, Go и vcpkg. В build.cmd используются переменные QTROOT, QTVER, VSDEV, DEPS и BUILD. RNNoise от Xiph (70f1d256, веса из model_version) с весами и шрифт Bootstrap Icons включены в исходники.
+При первой сборке CMake скачивает cmark-gfm 0.29.0.gfm.14 и сверяет SHA-256. Для автономной сборки используйте параметр CMake `-DFETCHCONTENT_SOURCE_DIR_CMARK=<путь к распакованным исходникам>`. Словарь `client/emoji.json` составлен из db/emoji.json проекта github/gemoji v4.1.0 по полям aliases и emoji. Файл лицензии находится рядом.
+
+Для проверки чата выполните `cmake --build <каталог сборки> --target MarkdownTests` и `ctest --test-dir <каталог сборки> -R Markdown --output-on-failure` с каталогом bin Qt в PATH. Тесты проверяют структуру и безопасность, отрисовывают примеры из поставки cmark-gfm и измеряют разбор, компоновку и рисование 2000 сообщений. Прогон примеров не сравнивает результат с эталонным HTML.
+
 
 ```powershell
 vcpkg install opus openh264 speexdsp libyuv --triplet=x64-windows --x-install-root="$pwd\deps"

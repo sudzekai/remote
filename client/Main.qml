@@ -1,4 +1,5 @@
 import QtQuick
+import Remote.Chat 1.0
 import QtQuick.Effects
 import QtMultimedia
 import QtQuick.Controls.Basic
@@ -1004,6 +1005,7 @@ ApplicationWindow {
     property int audioAlerts:hub.sound("audioAlerts",hub.sound("notifications",2))
     property string replying:""
     property string jumped:""
+    readonly property var chatPalette:({ink:ink,dim:dim,line:line,accent:accent,positive:positive,negative:negative})
     readonly property var chatMembers:{
         const map=Object.create(null)
         const members=people.concat(offlineNames).filter(p=>p.id)
@@ -1036,7 +1038,24 @@ ApplicationWindow {
         followEnd.restart()
         Qt.callLater(messages.scrollToLatest)
     }
-    Timer {id:followEnd;interval:320;onTriggered:messages.scrollToLatest()}
+    QtObject {
+        id:followEnd
+        property bool running:false
+        function stop(){running=false}
+        function restart(){running=true;settleChat.restart()}
+    }
+    // A delegate can be created before its Qt Quick layout has a width.
+    // Reconcile the end position after the next few layout turns.
+    Timer {
+        id:settleChat;interval:60;repeat:true
+        property int attempts:0
+        onRunningChanged:if(running)attempts=0
+        onTriggered:{
+            if(!followEnd.running||++attempts>8){stop();return}
+            messages.scrollToLatest()
+        }
+    }
+    onSearchingChanged:if(searching)followEnd.stop()
     Window {
         id:toast;title:"Remote · Сообщение";transientParent:null
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowDoesNotAcceptFocus
@@ -1079,7 +1098,7 @@ ApplicationWindow {
         const follow=!live||mine||messages.atYEnd||followEnd.running
         if(live&&mine)searching=false
         if(live&&!mine){
-            const tag=hub.formatChat(m.text||"",chatMembers,me,false).mentioned
+            const tag=hub.mentionsMe(m.text||"",chatMembers,me)
             if(alerts===2||(alerts===1&&tag))toast.present(m,tag)
             if(audioAlerts===2||(audioAlerts===1&&tag))hub.messageSound(tag)
         }
@@ -1612,16 +1631,43 @@ ApplicationWindow {
                 }
                 ListView {
                     id:messages;visible:!voiceSpace;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:historyModel;spacing:0
+                    WheelHandler {
+                        acceptedModifiers:Qt.NoModifier
+                        onWheel:event=>{
+                            if(!event.angleDelta.y&&!event.pixelDelta.y){event.accepted=false;return}
+                            followEnd.stop();messages.cancelFlick()
+                            const distance=event.pixelDelta.y?event.pixelDelta.y*1.6:event.angleDelta.y*1.15
+                            const maxY=messages.originY+Math.max(0,messages.contentHeight-messages.height)
+                            messages.contentY=Math.max(messages.originY,Math.min(maxY,messages.contentY-distance))
+                            event.accepted=true
+                        }
+                    }
+                    ToolIcon {
+                        parent:messages;z:20
+                        anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:14
+                        visible:messages.visible&&!messages.atYEnd&&messages.contentHeight>messages.height
+                        glyph:"\uf128";size:21;implicitWidth:42;implicitHeight:42;active:true
+                        hint:"К последним сообщениям"
+                        onClicked:{searching=false;win.scrollDown()}
+                    }
                     function scrollToLatest(){
-                        if(!followEnd.running&&!atYEnd&&moving)return
-                        forceLayout();positionViewAtEnd()
+                        if(!followEnd.running||dragging||!visible||searching)return
+                        if(count===0)return
+                        forceLayout()
+                        const last=itemAtIndex(count-1)
+                        if(last&&last.height>0){
+                            contentY=Math.max(originY,last.y+last.height-height)
+                        }else positionViewAtIndex(count-1,ListView.End)
                     }
                     onContentHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
                     onHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
-                    onMovementStarted:followEnd.stop()
+                    onDraggingChanged:if(dragging)followEnd.stop()
+                    onVisibleChanged:if(visible&&followEnd.running)Qt.callLater(scrollToLatest)
                     LabelText { anchors.centerIn:parent;visible:!historyModel.count;color:dim;text:"Сообщений пока нет" }
                     delegate:RowLayout {
                         id:messageRow
+                        onHeightChanged:if(followEnd.running)Qt.callLater(messages.scrollToLatest)
+                        onYChanged:if(followEnd.running&&index===messages.count-1)Qt.callLater(messages.scrollToLatest)
                         readonly property var items:JSON.parse(model.attachmentsJSON||"[]")
                         readonly property var album:items.filter(f=>win.media(f))
                         visible:win.matches(model)
@@ -1663,38 +1709,27 @@ ApplicationWindow {
                                     text:parent.quote?parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно";color:dim;font.pixelSize:13}
                                 MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:jumpTo(model.replyId)}
                             }
-                            TextEdit {
-                                id:chatText
-                                property bool reveal:false
-                                function refreshBadges(){
-                                    badges.model=text.indexOf("@")>=0?hub.mentionRects(textDocument):[]
-                                }
-                                onTextChanged:Qt.callLater(refreshBadges)
-                                onWidthChanged:Qt.callLater(refreshBadges)
-                                onContentHeightChanged:Qt.callLater(refreshBadges)
-                                Repeater {
-                                    id:badges
-                                    delegate:Rectangle {
-                                        required property var modelData
-                                        z:-1;radius:6
-                                        x:modelData.x-2;y:modelData.y
-                                        width:modelData.w+4;height:modelData.h
-                                        color:Qt.alpha(modelData.color,0.19)
-                                    }
-                                }
+                            Item {
+                                id:bodySlot
                                 visible:!!model.sourceText;Layout.fillWidth:true;Layout.minimumWidth:0
-                                wrapMode:TextEdit.Wrap;readOnly:true;selectByMouse:true;selectByKeyboard:true
-                                text:hub.formatChat(model.sourceText,win.chatMembers,win.me,reveal).html
-                                textFormat:TextEdit.RichText;color:ink;selectionColor:win.brandColor;selectedTextColor:"white"
-                                font.family:"Segoe UI";font.pixelSize:14
-                                onLinkActivated:link=>{
-                                    if(link==="spoiler:show"){reveal=true;return}
-                                    if(!hub.openChatLink(link))notice="Не удалось открыть ссылку"
+                                implicitHeight:chatText.implicitHeight
+                                ChatMarkdown {
+                                    id:chatText
+                                    width:parent.width
+                                    // Only allocate a viewport-sized texture even for a long message.
+                                    height:Math.min(implicitHeight,Math.max(800,messages.height+128))
+                                    y:implicitHeight<=height?0:Math.min(implicitHeight-height,Math.max(0,
+                                        Math.floor((messages.contentY-messageRow.y-bodySlot.y)/64)*64))
+                                    offset:y
+                                    source:model.sourceText||""
+                                    members:source.includes("@")?win.chatMembers:({})
+                                    styleColors:win.chatPalette
+                                    onOpenLink:url=>{if(!hub.openChatLink(url))notice="Не удалось открыть ссылку"}
+                                    onCopied:notice="Код скопирован"
+                                    ToolTip.visible:hoveredLink.length>0
+                                    ToolTip.text:hoveredLink
+                                    ToolTip.delay:400
                                 }
-                                HoverHandler {id:linkHover;cursorShape:chatText.hoveredLink?Qt.PointingHandCursor:Qt.IBeamCursor}
-                                ToolTip.visible:linkHover.hovered&&chatText.hoveredLink.startsWith("http")
-                                ToolTip.text:chatText.hoveredLink
-                                ToolTip.delay:400
                             }
                             LabelText {visible:model.removed;text:"Вложение удалено";color:dim;font.italic:true}
                             Item {
@@ -1811,6 +1846,19 @@ ApplicationWindow {
                         padding:12;leftPadding:14
                         background:Rectangle {radius:10;color:win.input;border.color:composer.activeFocus?accent:line;SnowCap {}}
                         onPressed: { forceActiveFocus() }
+                        persistentSelection:true
+                        MouseArea {
+                            anchors.fill:parent;acceptedButtons:Qt.RightButton
+                            onPressed:mouse=>{
+                                const i=composer.positionAt(mouse.x,mouse.y)
+                                if(!composer.selectedText||i<composer.selectionStart||i>composer.selectionEnd){mouse.accepted=false;return}
+                                const point=mapToItem(Overlay.overlay,mouse.x,mouse.y)
+                                formatMenu.start=composer.selectionStart;formatMenu.end=composer.selectionEnd
+                                formatMenu.x=Math.max(6,Math.min(point.x,win.width-formatMenu.width-6))
+                                formatMenu.y=Math.max(6,Math.min(point.y,win.height-formatMenu.implicitHeight-6))
+                                formatMenu.open()
+                            }
+                        }
                         function decorate(mark){
                             const start=selectionStart,end=selectionEnd
                             insert(end,mark);insert(start,mark)
@@ -1819,7 +1867,7 @@ ApplicationWindow {
                         Keys.priority:Keys.BeforeItem
                         Keys.onPressed:event=>{
                             if(event.modifiers===Qt.ControlModifier){
-                                const mark=event.key===Qt.Key_B?"**":event.key===Qt.Key_I?"__":event.key===Qt.Key_U?"++":""
+                                const mark=event.key===Qt.Key_B?"**":event.key===Qt.Key_I?"*":event.key===Qt.Key_U?"++":""
                                 if(mark){event.accepted=true;decorate(mark);return}
                             }
                             if((event.key===Qt.Key_Return||event.key===Qt.Key_Enter)&&!(event.modifiers&Qt.ShiftModifier)&&!inputMethodComposing){
@@ -1907,6 +1955,39 @@ ApplicationWindow {
                             LabelText {visible:!!modelData.voice;font.family:bootstrap.name;text:"\uf48d";font.pixelSize:17;color:positive}
                         }
                         MemberClick {who:modelData}
+                    }
+                }
+            }
+        }
+    }
+    Popup {
+        id:formatMenu;parent:Overlay.overlay;modal:true;focus:true;padding:6;width:218
+        property int start:0
+        property int end:0
+        background:Rectangle {radius:12;color:win.surface;border.color:win.line}
+        contentItem:Column {
+            spacing:2
+            Repeater {
+                model:[["Жирный","**"],["Курсив","*"],["Зачёркнутый","~~"],["Подчёркнутый","++"],
+                       ["Выделение","=="],["Спойлер","||"],["Верхний индекс","^"],["Нижний индекс","~"],
+                       ["Код","\x60"],["Блок кода","\x60\x60\x60\n","\n\x60\x60\x60"],["Цитата","> ",""],["Ссылка","[","](https://)"]]
+                Button {
+                    required property var modelData
+                    width:formatMenu.availableWidth;height:32;hoverEnabled:true
+                    background:Rectangle {radius:7;color:parent.hovered?win.hover:"transparent"}
+                    contentItem:LabelText {leftPadding:7;text:parent.modelData[0];verticalAlignment:Text.AlignVCenter}
+                    onClicked:{
+                        const a=formatMenu.start,b=formatMenu.end
+                        const before=modelData[1],after=modelData[2]??before
+                        let value=composer.text.slice(a,b)
+                        if(before==="> ")value=value.replace(/\n/g,"\n> ")
+                        const prefix=(before.length>=3&&before.endsWith("\n")||before==="> ")&&a>0&&composer.text[a-1]!=="\n"?"\n"+before:before
+                        const suffix=after.startsWith("\n")&&b<composer.length&&composer.text[b]!=="\n"?after+"\n":after
+                        formatMenu.close();composer.forceActiveFocus()
+                        composer.remove(a,b);composer.insert(a,prefix+value+suffix)
+                        const pos=a+prefix.length+value.length
+                        if(before==="[")composer.select(pos+2,pos+10)
+                        else composer.select(a+prefix.length,pos)
                     }
                 }
             }

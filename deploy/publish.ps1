@@ -19,6 +19,7 @@ if(!$Deploy){
   if($ui -cmatch '\uFFFD|(?:[РС][\u0400-\u045f\u2010-\u203a°·…]){3}|В·|Г—|вЂ|\u0432\u20AC\u2019'){throw "Invalid UI text in $file"}
  }
  $stage=Join-Path $Work 'ship/Remote-Windows-x64'
+ Copy-Item "$Work/voice/cmark-gfm-LICENSE.txt","$Work/voice/gemoji-LICENSE.txt" $stage -Force
  $modules=go -C "$root/api" list -deps -f '{{with .Module}}{{.Path}}|{{.Dir}}{{end}}' ./cmd/remote-media | Sort-Object -Unique
  if($LASTEXITCODE -or !$modules){throw 'Missing media dependencies'}
  $notices=foreach($module in $modules){

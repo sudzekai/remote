@@ -27,8 +27,7 @@
 #include "admin.h"
 #include "markdown.h"
 #include <QDesktopServices>
-#include <QQuickTextDocument>
-#include <QAbstractTextDocumentLayout>
+#include "chatview.h"
 #include "video.h"
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -297,39 +296,11 @@ public:
         connect(&deadline,&QTimer::timeout,this,[this]{closeRoom("Сервер не отвечает");});
     }
     Q_INVOKABLE void copyCode(QString code){QGuiApplication::clipboard()->setText(code);}
-    Q_INVOKABLE QVariantMap formatChat(QString text,QVariantMap members,QString self,bool reveal){
-        bool mentioned=false;
-        auto html=RemoteMarkdown::render(text,members,self,&mentioned,reveal);
-        return {{"html",html},{"mentioned",mentioned}};
-    }
-    // Qt rich text has no rounded inline backgrounds. Use the actual shaped
-    // lines, including wrapped mentions and table cells, to place the badges.
-    Q_INVOKABLE QVariantList mentionRects(QQuickTextDocument *item){
-        QVariantList result;
-        auto doc=item?item->textDocument():nullptr;
-        if(!doc)return result;
-        for(auto block=doc->begin();block.isValid();block=block.next()){
-            for(auto it=block.begin();!it.atEnd();++it){
-                auto frag=it.fragment();
-                auto style=frag.charFormat();
-                if(style.isAnchor()||!style.hasProperty(QTextFormat::ForegroundBrush)||!frag.text().startsWith('@'))continue;
-                auto origin=doc->documentLayout()->blockBoundingRect(block).topLeft();
-                auto layout=block.layout();
-                const int start=frag.position()-block.position(),end=start+frag.length();
-                for(int n=0;n<layout->lineCount();++n){
-                    auto line=layout->lineAt(n);
-                    int left=qMax(start,line.textStart()),right=qMin(end,line.textStart()+line.textLength());
-                    if(right<=left)continue;
-                    auto x1=line.cursorToX(left),x2=line.cursorToX(right);
-                    result.append(QVariantMap{{"x",origin.x()+qMin(x1,x2)},{"y",origin.y()+line.y()},
-                        {"w",qAbs(x2-x1)},{"h",line.height()},{"color",style.foreground().color()}});
-                }
-            }
-        }
-        return result;
+    Q_INVOKABLE bool mentionsMe(const QString &text,const QVariantMap &members,const QString &self){
+        return Chat::mentioned(text,members,self);
     }
     Q_INVOKABLE bool openChatLink(QString link){
-        auto url=RemoteMarkdown::webLink(link);
+        auto url=Chat::safeLink(link);
         return !url.isEmpty()&&QDesktopServices::openUrl(QUrl(url,QUrl::StrictMode));
     }
     Q_INVOKABLE QString saved(){return settings.value("servers","").toString();}
@@ -771,6 +742,7 @@ int main(int argc,char **argv){
     AdminLink control;
     app.setApplicationVersion(REMOTE_VERSION);
     Updates updates;
+    qmlRegisterType<Chat::ChatView>("Remote.Chat",1,0,"ChatMarkdown");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("updates",&updates);
     engine.rootContext()->setContextProperty("hub",&bridge);
