@@ -117,6 +117,8 @@ public:
     Q_INVOKABLE qint64 monotonicMs() const;
     Q_INVOKABLE void keepAwake(bool enable);
     explicit Bridge(Tray &controller, const QString &dataDir);
+    Q_INVOKABLE QVariantList crashReports(QString remove);
+    Q_INVOKABLE bool exportReport(QString text);
     Q_INVOKABLE void copyCode(QString code);
     Q_INVOKABLE bool mentionsMe(const QString &text,const QVariantMap &members,const QString &self);
     Q_INVOKABLE bool openChatLink(QString link);

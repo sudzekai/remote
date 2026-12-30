@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "crashes.h"
 #include <QBuffer>
 
 void Bridge::receiveMedia(const QByteArray &line) {
@@ -107,6 +108,7 @@ QStringList Bridge::cameras() {
 bool Bridge::startCamera(int index) {
     auto devices=QMediaDevices::videoInputs();
     if(!joined||!webcam.webcam(devices.value(index))){emit note("Нет доступной веб-камеры");return false;}
+    Crashes::event(Crashes::Camera);
     send({{"op","camera"},{"value",true}});return true;
 }
 
@@ -134,6 +136,7 @@ void Bridge::previewSource(int index) {
 
 bool Bridge::share(int source,int height,int fps,bool sound) {
     if(!joined||!video.start(source,height,fps)){emit note("Источник недоступен");return false;}
+    Crashes::event(Crashes::Share);
     send({{"op","share"},{"value",true}});
     if(sound)audio.startDesktop(video.soundProcess(source));
     return true;

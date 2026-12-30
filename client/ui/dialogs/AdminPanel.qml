@@ -134,6 +134,7 @@ Popup {
                         MouseArea {anchors.fill:parent;onClicked:{adminPanel.selectedId=modelData.id;adminPanel.send("list")}}
                     }
                 }
+                RemoteButton {text:"Отчёты о сбоях";implicitHeight:30;Layout.fillWidth:true;onClicked:reportsDialog.show(true)}
                 RemoteButton {text:"Обновить список";implicitHeight:30;Layout.fillWidth:true;onClicked:adminPanel.send("list")}
                 }
                 Item {visible:!adminPanel.linked;Layout.fillHeight:true}

@@ -54,6 +54,7 @@ Popup {
                 RemoteButton {text:modelData;Layout.fillWidth:true;main:soundDialog.tab===text;onClicked:soundDialog.tab=text}
             }
             Item {Layout.fillHeight:true}
+            RemoteButton {text:"Отчёты о сбоях";Layout.fillWidth:true;onClicked:reportsDialog.show(false)}
             UpdateButton {Layout.fillWidth:true}
         }
         ColumnLayout {

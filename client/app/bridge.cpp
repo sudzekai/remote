@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "crashes.h"
 
 Bridge::~Bridge() {cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
 
@@ -55,7 +56,11 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
     rtc.receive=[this](const QByteArray &packet){receiveMedia(packet);};
     rtc.feedback=[this](bool cam,bool key,int loss){(cam?webcam:video).feedback(key,loss);};
     rtc.congestion=[this](bool busy){video.congested=busy;webcam.congested=busy;};
-    rtc.failed=[this]{if(joined)emit mediaFailed();};
+    connect(this,&Bridge::offline,this,[]{Crashes::event(Crashes::Disconnected);});
+    connect(this,&Bridge::eventData,this,[](const QVariantMap &data){
+        if(data.value("op")=="welcome")Crashes::event(Crashes::Connected);
+    });
+    rtc.failed=[this]{if(joined){Crashes::event(Crashes::MediaFailure);emit mediaFailed();}};
     auto transport=[this](const QByteArray &data){
         if(joined&&!data.isEmpty()&&(data[0]!='S'||video.wanted))rtc.publish(data);
     };

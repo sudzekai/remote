@@ -225,6 +225,15 @@ func TestIndependentAdmin(t *testing.T) {
 			t.Fatal("admin diagnostics", op)
 		}
 	}
+	saveIncident(incident{Failure: "test"})
+	panel.Write(wire(M{"op": "reports"}))
+	var answer struct{ Reports []struct{ ID string } }
+	if json.NewDecoder(panel).Decode(&answer) != nil || len(answer.Reports) != 1 {
+		t.Fatal("missing reports")
+	}
+	id := answer.Reports[0].ID
+	client.Write(wire(M{"op": "reports"}))
+	client.Write(wire(M{"op": "deleteReport", "target": id}))
 	client.Write(wire(M{"op": "logs"}))
 	client.Write(wire(M{"op": "ping"}))
 	scan := bufio.NewScanner(client)
@@ -242,5 +251,12 @@ func TestIndependentAdmin(t *testing.T) {
 	}
 	if !pong {
 		t.Fatal("missing pong")
+	}
+	if len(reports("", true)) != 1 {
+		t.Fatal("client removed report")
+	}
+	panel.Write(wire(M{"op": "deleteReport", "target": id}))
+	if json.NewDecoder(panel).Decode(&answer) != nil || len(answer.Reports) != 0 {
+		t.Fatal("delete report")
 	}
 }

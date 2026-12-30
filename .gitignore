@@ -21,6 +21,7 @@ deps/
 *.tar.gz
 *.zip
 logs/
+reports/
 servers/
 avatars/
 files/

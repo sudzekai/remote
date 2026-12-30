@@ -215,6 +215,7 @@ ApplicationWindow {
     function updateMic(on){micOn=hub.mic(on,micName,rn&&!krisp)}
     ShareDialog { id: shareDialog }
     title: "Remote  /  " + (connected ? serverName : "Подключение")
+    ReportsDialog { id: reportsDialog }
     UpdateDialog { id: updateDialog }
     font.family: "Segoe UI"
     property bool connected: false

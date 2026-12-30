@@ -1,12 +1,31 @@
 #include "app/window.h"
+#include "app/crashes.h"
 #include <QQmlExpression>
 #include <QEventLoop>
 
 int main(int argc, char **argv) {
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     QGuiApplication app(argc,argv);
+    if(argc==3&&QString::fromLocal8Bit(argv[1])=="--test-exception"){
+        SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
+        Crashes::root=QString::fromLocal8Bit(argv[2]);
+        Crashes::install(&app);
+        qWarning()<<"private-fixture";
+        RaiseException(0xE0000123,EXCEPTION_NONCONTINUABLE,0,nullptr);
+        return 2;
+    }
     QTemporaryDir data;
     if (!data.isValid()) return 1;
+    Crashes::root=data.filePath("Reports");
+    QProcess fault;
+    fault.start(app.applicationFilePath(),{"--test-exception",Crashes::root});
+    if(!fault.waitForFinished(15000)||fault.exitCode()==0)return 1;
+    auto rows=Crashes::list();
+    if(rows.size()!=1||!rows.first().toMap()["text"].toString().contains("0xE0000123")||rows.first().toMap()["text"].toString().contains("private-fixture"))return 1;
+    auto exported=data.filePath("export.json");
+    if(!Crashes::save(exported,rows.first().toMap()["text"].toString())||!QFileInfo(exported).size())return 1;
+    auto report=rows.first().toMap()["id"].toString();
+    if(Crashes::list("../"+report).size()!=1)return 1;
     Tray tray;
     Bridge bridge(tray,data.path());
     AdminLink control;
@@ -42,7 +61,13 @@ int main(int argc, char **argv) {
     check("rules.liveFeeds([{id:'b',screen:true,camera:true},{id:'a',camera:true}],'a','b',false,{}).join()==='Vb'");
     check("rules.liveFeeds([{id:'b',screen:true,camera:true},{id:'c',camera:true}],'a','b',true,{b:true}).join()==='Cb'");
     check("soundDialog.open(); soundDialog.visible");
+    check("reportsDialog.show(false); reportsDialog.rows.length===1 && !!reportsDialog.current");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("report.png");
+    check("reportsDialog.removeReport(); reportsDialog.removeReport(); reportsDialog.rows.length===0");
+    check("reportsDialog.close(); soundDialog.visible");
     check("soundDialog.close(); adminPanel.open(); adminPanel.visible");
+    check("reportsDialog.show(true); controlApi.diagnostics({reports:[{id:'api-test',text:'{}'}]}); reportsDialog.rows.length===1");
+    check("reportsDialog.close(); adminPanel.visible");
     check("adminPanel.close(); connected=true; me='alice'; stage.visible");
     check("people=[{id:'alice',name:'Alice',voice:true},{id:'bob',name:'Bob',voice:false}]; voicePeople.length===1");
     check("admin=true; soundDialog.open(); soundDialog.visible");
@@ -56,7 +81,6 @@ int main(int argc, char **argv) {
     check("openProfile('bob'); mini.visible");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().copy(440,160,420,480).save("profile.png");
     check("mini.close(); serverDrawer.open(); serverDrawer.visible");
-    check("serverDrawer.visible");
     check("serverDrawer.visible");
     auto address=window->findChild<QObject*>("serverAddress");
     if(!address){

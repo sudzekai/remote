@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "crashes.h"
 #include <commdlg.h>
 #include "images.h"
 #include <QPainter>
@@ -18,6 +19,12 @@ QString Bridge::pick(bool save,QString initial,bool theme) {
     if(theme)dialog.lpstrFilter=L"Remote (*.json)\0*.json\0\0";dialog.lpstrFile=path;dialog.nMaxFile=32768;
     dialog.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
     return (save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))?QString::fromWCharArray(path):QString();
+}
+
+QVariantList Bridge::crashReports(QString remove){return Crashes::list(remove);}
+
+bool Bridge::exportReport(QString text){
+    return Crashes::save(pick(true,"Remote-report.json",true),text);
 }
 
 void Bridge::copyCode(QString code) {QGuiApplication::clipboard()->setText(code);}

@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "crashes.h"
 
 void Bridge::configureKeys() {
     for(int i=0;i<3;i++){
@@ -112,6 +113,7 @@ bool Bridge::join(bool on,bool mutedOutput) {
     if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
     if(on&&!rtc.start()){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
     if(!on){cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+    Crashes::event(on?Crashes::Joined:Crashes::Left);
     joined=on;
     if(!on||mutedOutput)send({{"op","mute"},{"value",true}});
     send({{"op","voice"},{"value",on},{"deaf",mutedOutput}});

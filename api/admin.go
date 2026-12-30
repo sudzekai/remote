@@ -54,6 +54,16 @@ func (h *catalog) control(c net.Conn, scan *bufio.Scanner, q request) {
 			}
 			continue
 		}
+		if q.Op == "reports" || q.Op == "deleteReport" {
+			id := ""
+			if q.Op == "deleteReport" && crashName.MatchString(q.Target) {
+				id = q.Target
+			}
+			if !send(M{"op": "diagnostics", "reports": reports(id, true)}) {
+				return
+			}
+			continue
+		}
 		if q.Op == "metrics" {
 			if !send(M{"op": "diagnostics", "stats": statsView(), "release": release}) {
 				return

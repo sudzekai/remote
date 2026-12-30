@@ -28,22 +28,28 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--crash-observer" {
+		signal.Ignore(syscall.SIGTERM)
+		observeCrash(os.Stdin)
+		return
+	}
+	startObserver()
 	udp := flag.String("rtc-listen", "0.0.0.0:8785", "WebRTC UDP4 listen address")
 	public := flag.String("rtc-public-ip", os.Getenv("REMOTE_RTC_PUBLIC_IP"), "additional public IPv4 when behind NAT")
 	flag.Parse()
 	conn, err := net.ListenPacket("udp4", *udp)
 	if err != nil {
-		log.Fatal(err)
+		startupFailure(err)
 	}
 	muxUDP := w.NewICEUDPMux(nil, conn)
 	defer muxUDP.Close()
 	api, err := rtc.API(muxUDP, *public, false)
 	if err != nil {
-		log.Fatal(err)
+		startupFailure(err)
 	}
 	log.Printf("WebRTC SFU UDP %s", conn.LocalAddr())
 	if !valid.MatchString(*admin) || !validName(*title) {
-		log.Fatal("invalid configuration")
+		startupFailure("invalid configuration")
 	}
 	dsn := *filename
 	if *engine == "mysql" {
@@ -53,7 +59,7 @@ func main() {
 		}
 	}
 	if e := events.init(); e != nil {
-		log.Fatal("Журнал недоступен")
+		startupFailure("Журнал недоступен")
 	}
 	go events.maintain()
 	go monitor()
@@ -61,7 +67,7 @@ func main() {
 	h, e := openStore(*engine, dsn)
 	if e != nil {
 		events.record("error", "", "", "storage", "ошибка инициализации")
-		log.Fatal(e)
+		startupFailure(e)
 	}
 	defer h.sql.Close()
 	h.mediaAPI = api
@@ -95,5 +101,5 @@ func main() {
 	})
 	mux.HandleFunc("/room", h.room)
 	h.webRoutes(mux)
-	log.Fatal((&http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}).ListenAndServe())
+	startupFailure((&http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}).ListenAndServe())
 }

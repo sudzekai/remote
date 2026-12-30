@@ -37,7 +37,7 @@ set(BRIDGE_SOURCES
     app/bridge.cpp app/session.cpp app/accounts.cpp app/appearance.cpp
     app/audio.cpp app/video.cpp app/attachments.cpp)
 set(BRIDGE_HEADERS
-    app/bridge.h app/rules.h rtc.h audio.h video.h posters.h capture.h tray.h loopback.h)
+    app/crashes.h app/images.h app/bridge.h app/rules.h rtc.h audio.h video.h posters.h capture.h tray.h loopback.h)
 add_library(RemoteCore OBJECT ${BRIDGE_SOURCES} ${BRIDGE_HEADERS}
     app/rules.cpp capture.cpp update.h admin.h compat.h)
 
@@ -100,6 +100,7 @@ qt_add_resources(RemoteCore ui PREFIX "/" FILES Main.qml remote.png bootstrap-ic
     ui/dialogs/RemoveConfirm.qml
     ui/dialogs/SettingsDialog.qml
     ui/dialogs/ShareDialog.qml
+    ui/dialogs/ReportsDialog.qml
     ui/dialogs/UpdateDialog.qml
     ui/pages/LoginPage.qml
     ui/pages/RoomPage.qml
@@ -119,7 +120,7 @@ target_compile_definitions(rn PRIVATE _USE_MATH_DEFINES RNNOISE_BUILD __SSE2__ r
 target_compile_options(rn PRIVATE /O2 /utf-8 /std:c11)
 target_include_directories(RemoteCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${DEPS}/include")
 target_link_directories(RemoteCore PUBLIC "${DEPS}/lib")
-target_link_libraries(RemoteCore PUBLIC ChatMarkdown Qt6::Quick Qt6::Network Qt6::Multimedia rn opus speexdsp openh264 libyuv ole32 mmdevapi d3d11 dxgi dwmapi windowsapp crypt32 comdlg32)
+target_link_libraries(RemoteCore PUBLIC ChatMarkdown Qt6::Quick Qt6::Network Qt6::Multimedia rn opus speexdsp openh264 libyuv ole32 mmdevapi d3d11 dxgi dwmapi windowsapp psapi crypt32 comdlg32)
 qt_add_executable(Remote WIN32 main.cpp remote.rc)
 target_link_libraries(Remote PRIVATE RemoteCore)
 add_executable(UiTests EXCLUDE_FROM_ALL tests/ui_test.cpp)
