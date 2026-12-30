@@ -7,6 +7,7 @@ Popup {
     id: mini
     parent:Overlay.overlay;modal:true;focus:true;padding:14
     anchors.centerIn:parent;width:Math.min(372,win.width-24)
+    onClosed:{uid="";cover=""}
     property string uid:""
     property string cover:""
     readonly property var user:win.profiles[uid]||({})
@@ -19,8 +20,8 @@ Popup {
             Layout.fillWidth:true;Layout.preferredHeight:121
             title:mini.personal?(mini.user.name||mini.uid):win.serverName
             tint:mini.tint
-            logo:mini.personal?(win.avatars[mini.uid]||""):win.roomIcon
-            banner:mini.personal?mini.cover:win.roomBanner
+            logo:!mini.visible?"":mini.personal?(win.avatars[mini.uid]||""):win.roomIcon
+            banner:!mini.visible?"":mini.personal?mini.cover:win.roomBanner
         }
         RowLayout {
             Layout.fillWidth:true
@@ -41,6 +42,6 @@ Popup {
                 StatLine {visible:mini.personal;caption:"Последний онлайн";value:mini.user.away?win.memberDate(mini.user.lastSeen,true):"Сейчас"}
             }
         }
-        RemoteButton {text:"Закрыть";Layout.fillWidth:true;onClicked:mini.close()}
+        RemoteButton {highContrast:true;text:"Закрыть";Layout.fillWidth:true;onClicked:mini.close()}
     }
 }

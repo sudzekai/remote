@@ -1,7 +1,7 @@
 #include "rules.h"
 #include "bridge.h"
 #include <commdlg.h>
-#include <QImageReader>
+#include "images.h"
 #include <QClipboard>
 #include <QMimeData>
 #include <QRegularExpression>
@@ -254,7 +254,7 @@ void Bridge::prepare(Job j,QImage clipboard) {
         QImageReader reader(path);reader.setAutoTransform(true);
         auto size=reader.size();
         if(size.isValid()&&size.width()*qint64(size.height())<=60000000&&success){
-            success=reader.read().save(target,"JPEG",85);
+            success=Images::read(reader).save(target,"JPEG",85);
         }else success=false;
         QMetaObject::invokeMethod(this,[this,j,key,success]{
             if(!drafts.contains(j)||j->key!=key){QFile::remove(scratch.filePath(key+".jpg"));return;}

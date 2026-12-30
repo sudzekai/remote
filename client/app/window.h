@@ -1,5 +1,6 @@
 #pragma once
 #include "bridge.h"
+#include "images.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QIcon>
@@ -10,6 +11,10 @@
 
 inline QQuickWindow *loadWindow(QQmlApplicationEngine &engine, Bridge &bridge, ClientRules &rules,
                                 Updates &updates, AdminLink &control) {
+    QImageReader::setAllocationLimit(128);
+    auto images=new Images;
+    engine.addImageProvider("media",images);
+    QObject::connect(&bridge,&Bridge::offline,&engine,[images]{images->clear();});
     qmlRegisterType<Chat::ChatView>("Remote.Chat",1,0,"ChatMarkdown");
     engine.rootContext()->setContextProperty("rules",&rules);
     engine.rootContext()->setContextProperty("updates",&updates);

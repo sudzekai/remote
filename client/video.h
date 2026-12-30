@@ -156,6 +156,8 @@ public:
     }
     Video(){pool.setMaxThreadCount(1);}
     ~Video(){stop();pool.waitForDone();}
+    QElapsedTimer stillAge;
+    bool idle()const{return !sink&&(!thumbnail||stillAge.hasExpired(10000));}
     void output(QVideoSink *s){sink=s;}
     void detach(QVideoSink *s){if(sink==s)sink=nullptr;}
     QVariantList sources(){return capture.sources();}

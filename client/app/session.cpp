@@ -45,7 +45,7 @@ void Bridge::read() {
 
 void Bridge::closeRoom(QString why) {
     keepAwake(false);
-    posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();resetTransfers();
+    cancelPreviews();posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();resetTransfers();
     nextPassword.clear();currentKey.clear();joined=false;rtc.stop();preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
     if(socket){auto s=socket;socket=nullptr;s->disconnect(this);s->abort();s->deleteLater();}
     heartbeat.stop();deadline.stop();input.clear();auth.clear();upgraded=false;

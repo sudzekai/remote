@@ -28,7 +28,7 @@ Window {
             Photo {uid:toast.sender;nick:toast.author;highlight:false;Layout.preferredWidth:40;Layout.preferredHeight:40}
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
-                LabelText {text:(toast.mention?"Упоминание · ":"")+serverName;color:dim;font.pixelSize:12;Layout.fillWidth:true;Layout.minimumWidth:0}
+                LabelText {text:(toast.mention?"Упоминание · ":"")+serverName;color:win.dim;font.pixelSize:12;Layout.fillWidth:true;Layout.minimumWidth:0}
                 LabelText {text:toast.author;color:nickColor(toast.sender);font.bold:true;Layout.fillWidth:true;Layout.minimumWidth:0}
                 LabelText {text:toast.preview;wrapMode:Text.Wrap;maximumLineCount:2;Layout.fillWidth:true;Layout.minimumWidth:0}
             }

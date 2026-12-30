@@ -24,6 +24,10 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
         bool ok=audio.selectOutput(d)&&preview.selectOutput(d);
         emit devicesChanged(true,ok);
     });
+    connect(&heartbeat,&QTimer::timeout,this,[this]{
+        std::erase_if(remoteVideo,[](const auto &entry){return entry.second->idle();});
+    });
+    preparation.setMaxThreadCount(1);
     previews.setMaxThreadCount(2);
     auto screensChanged=[this]{emit displaysChanged();};
     connect(qGuiApp,&QGuiApplication::screenAdded,this,screensChanged);
@@ -40,7 +44,6 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
         }
     });
     keyPoll.start(20);
-    preparation.setMaxThreadCount(2);
     net.setAutoDeleteReplies(true);
     auto out=outputs.value(savedDevice(true)-1);
     audio.selectOutput(out);preview.selectOutput(out);

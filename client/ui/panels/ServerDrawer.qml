@@ -22,7 +22,7 @@ Drawer {
                         Column {
                             anchors.centerIn:parent;width:parent.width;spacing:4
                             LabelText {text:modelData.name;width:parent.width;font.bold:true}
-                            LabelText {text:modelData.addr;width:parent.width;color:dim;font.pixelSize:12}
+                            LabelText {objectName:"serverAddress";text:modelData.addr;width:parent.width;color:win.dim;font.pixelSize:13}
                         }
                         MouseArea {anchors.fill:parent;onClicked:goServer(index)}
                     }

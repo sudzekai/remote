@@ -161,6 +161,11 @@ public:
     Q_INVOKABLE void requestFrame(QString key);
     Q_INVOKABLE int screenVolume(QString id);
     Q_INVOKABLE void screenGain(QString id,int value);
+    Q_INVOKABLE QString imageUrl(const QUrl &url)const{
+        if(url.isEmpty())return {};
+        return "image://media/"+QString::fromLatin1(url.toEncoded().toBase64(QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
+    }
+    Q_INVOKABLE QString posterFor(QString id,QUrl url){return posters.get(id,url);}
     Q_INVOKABLE void detachSink(QVideoSink *sink);
     Q_INVOKABLE void attach(QString key,QVideoSink *sink);
     Q_INVOKABLE QStringList cameras();

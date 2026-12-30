@@ -345,7 +345,11 @@ void ChatView::mouseMoveEvent(QMouseEvent *e){
     if(drag>=0){
         auto &a=page->regions[drag];
         a.shift=qBound(0.,dragX+(pt.x()-pressed.x())*a.limit/qMax(1.,a.bar().width()-a.thumb().width()),a.limit);
-    }else if(anchor>=0)cursor=page->hit(pt).pos;
+    }else if(anchor>=0){
+        const auto next=page->hit(pt).pos;
+        if(cursor==next)return;
+        cursor=next;
+    }else return;
     polish();
 }
 void ChatView::mouseReleaseEvent(QMouseEvent *e){
@@ -385,7 +389,7 @@ void ChatView::wheelEvent(QWheelEvent *e){
     auto delta=e->pixelDelta().isNull()?e->angleDelta():e->pixelDelta();
     int dx=delta.x()?delta.x():e->modifiers().testFlag(Qt::ShiftModifier)?delta.y():0;
     for(auto &a:page->regions)if(dx&&a.limit>0&&a.clip.contains(e->position()+QPointF(0,top))){
-        a.shift=qBound(0.,a.shift-dx,a.limit);polish();e->accept();return;
+        const auto next=qBound(0.,a.shift-dx,a.limit);if(next!=a.shift){a.shift=next;polish();}e->accept();return;
     }
 }
 }

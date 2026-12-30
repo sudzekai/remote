@@ -111,7 +111,7 @@ bool Bridge::join(bool on,bool mutedOutput) {
     if(on)audio.deafen(mutedOutput);
     if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
     if(on&&!rtc.start()){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
-    if(!on){rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+    if(!on){cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
     joined=on;
     if(!on||mutedOutput)send({{"op","mute"},{"value",true}});
     send({{"op","voice"},{"value",on},{"deaf",mutedOutput}});

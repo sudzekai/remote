@@ -53,7 +53,7 @@ Rectangle {
             readonly property int strip:focused&&n>1&&!videoFull?Math.min(126,height*.24):0
             readonly property int focusIndex:voicePeople.findIndex(p=>p.id===focused)
             Timer {id:hideTools;interval:2300}
-            LabelText {anchors.centerIn:parent;visible:screenView.n===0;text:"Здесь пока никого нет";color:dim}
+            LabelText {anchors.centerIn:parent;visible:screenView.n===0;text:"Здесь пока никого нет";color:win.dim}
             Repeater {
                 model:voicePeople
                 delegate:Rectangle {
@@ -75,7 +75,7 @@ Rectangle {
                     x:chosen?0:focused?(screenView.width+gap-(screenView.n-1)*(width+gap))/2+pos*(width+gap):((screenView.cols-count)/2+index%screenView.cols)*(width+gap)
                     y:chosen?0:focused?screenView.height-height:row*(height+gap)
                     color:videoFull?"black":input;radius:videoFull?0:15;clip:true
-                    Cover {anchors.fill:parent;anchors.margins:4;visible:tile.screen&&!tile.chosen;source:shots["V"+tile.uid]?.blur||"";smooth:true;opacity:0.6}
+                    Cover {anchors.fill:parent;anchors.margins:4;visible:tile.screen&&!tile.chosen;mediaSource:shots["V"+tile.uid]?.blur||"";smooth:true;opacity:0.6}
                     Photo {
                         uid:tile.uid;nick:tile.modelData.name;highlight:false;initialSize:Math.max(11,width*.38)
                         visible:!tile.screen&&!tile.cam;anchors.centerIn:parent
@@ -90,9 +90,13 @@ Rectangle {
                         layer.effect:MultiEffect {maskEnabled:true;maskSource:streamMask}
                         id:picture;anchors.fill:parent;anchors.margins:videoFull?0:4;visible:!!tile.stream
                         fillMode:VideoOutput.PreserveAspectFit
-                        function bindVideo(){hub.detachSink(videoSink);clearOutput();if(tile.stream)hub.attach(tile.stream,videoSink)}
+                        function bindVideo(){hub.detachSink(videoSink);clearOutput();if(watching&&tile.stream)hub.attach(tile.stream,videoSink)}
+                        readonly property bool watching:visible&&win.visible&&!adminPanel.visible&&win.visibility!==Window.Minimized
                         Component.onCompleted:bindVideo()
-                        Connections {target:tile;function onStreamChanged(){Qt.callLater(picture.bindVideo)}}
+                        Timer {id:rebind;interval:0;onTriggered:picture.bindVideo()}
+                        onWatchingChanged:rebind.restart()
+                        Component.onDestruction:if(hub)hub.detachSink(videoSink)
+                        Connections {target:tile;function onStreamChanged(){rebind.restart()}}
                     }
                     LabelText {visible:tile.screen&&!tile.chosen;anchors.centerIn:parent;font.family:bootstrap.name;font.pixelSize:28;color:shots["V"+tile.uid]?"white":ink;text:tile.uid===me?"\uf301":"\uf341"}
                     Rectangle {
@@ -178,7 +182,7 @@ Rectangle {
             onHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
             onDraggingChanged:if(dragging)followEnd.stop()
             onVisibleChanged:if(visible&&followEnd.running)Qt.callLater(scrollToLatest)
-            LabelText { anchors.centerIn:parent;visible:!historyModel.count;color:dim;text:"Сообщений пока нет" }
+            LabelText { anchors.centerIn:parent;visible:!historyModel.count;color:win.dim;text:"Сообщений пока нет" }
             delegate:RowLayout {
                 id:messageRow
                 onHeightChanged:if(followEnd.running)Qt.callLater(messages.scrollToLatest)
@@ -200,7 +204,7 @@ Rectangle {
                             MemberClick {who:win.profiles[model.uid]||({})}
                         }
                         LabelText {visible:!!win.jumped&&win.jumped===model.mid;text:"\uf132";font.family:bootstrap.name;color:accent}
-                        LabelText {text:whenText;font.pixelSize:12;color:dim}
+                        LabelText {text:whenText;font.pixelSize:12;color:win.dim}
                         Item {Layout.fillWidth:true}
                         ToolIcon {
                             visible:!!model.mid&&!textLocked
@@ -221,7 +225,7 @@ Rectangle {
                         visible:!!model.replyId;Layout.fillWidth:true;Layout.minimumWidth:0;implicitHeight:36;radius:7;color:tint
                         Rectangle {width:3;height:parent.height;radius:2;color:accent}
                         LabelText {anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:8;verticalAlignment:Text.AlignVCenter
-                            text:parent.quote?parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно";color:dim;font.pixelSize:13}
+                            text:parent.quote?parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно";color:win.dim;font.pixelSize:13}
                         MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:jumpTo(model.replyId)}
                     }
                     Item {
@@ -246,7 +250,7 @@ Rectangle {
                             ToolTip.delay:400
                         }
                     }
-                    LabelText {visible:model.removed;text:"Вложение удалено";color:dim;font.italic:true}
+                    LabelText {visible:model.removed;text:"Вложение удалено";color:win.dim;font.italic:true}
                     Item {
                         id:mosaic
                         visible:messageRow.album.length>0
@@ -305,7 +309,7 @@ Rectangle {
                     readonly property bool movie:job.kind==="video"
                     Layout.preferredWidth:Math.min(116,(messages.width-24)/5);Layout.preferredHeight:100;radius:12
                     color:Qt.alpha(job.kind==="audio"?positive:accent,.28)
-                    Cover {anchors.fill:parent;source:card.movie?attachmentFrames[card.job.id]||"":card.picture&&card.job.state!=="preparing"?card.job.url||"":""}
+                    Cover {anchors.fill:parent;posterId:card.movie?card.job.id||"":"";localVideo:card.movie?card.job.url||"":"";mediaSource:card.movie?stillImage:card.picture&&card.job.state!=="preparing"?card.job.url||"":""}
                     Ring {anchors.centerIn:parent;kind:card.job.kind||"";filename:card.job.name||"";job:card.job
                         visible:!card.picture||card.job.state!=="ready"}
                     LabelText {anchors.bottom:parent.bottom;anchors.bottomMargin:7;x:5;width:parent.width-10;horizontalAlignment:Text.AlignHCenter
@@ -334,7 +338,7 @@ Rectangle {
                     spacing:10
                     Photo {uid:modelData.id;nick:modelData.name;Layout.preferredWidth:24;Layout.preferredHeight:24}
                     LabelText {text:modelData.name;font.weight:Font.DemiBold;Layout.maximumWidth:messages.width*0.48}
-                    LabelText {text:"@"+modelData.id;color:dim;Layout.fillWidth:true}
+                    LabelText {text:"@"+modelData.id;color:win.dim;Layout.fillWidth:true}
                 }
                 onClicked:{composer.text=composer.text.slice(0,composer.text.lastIndexOf("@"))+"@"+modelData.id+" ";composer.forceActiveFocus();composer.cursorPosition=composer.length}}
         }
@@ -357,7 +361,7 @@ Rectangle {
                 clip:true;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                 TextArea { id:composer;enabled:!textLocked&&!sending;placeholderText:textLocked?"Отправка ограничена · "+restrictionText(restriction(me,"text")):"Сообщение"
                 wrapMode:TextEdit.Wrap;selectByMouse:true;font.pixelSize:15
-                color:ink;selectionColor:win.brandColor;placeholderTextColor:dim
+                color:ink;selectionColor:win.brandColor;placeholderTextColor:win.dim
                 padding:12;leftPadding:14
                 background:Rectangle {radius:10;color:win.input;border.color:composer.activeFocus?accent:line;SnowCap {}}
                 onPressed: { forceActiveFocus() }

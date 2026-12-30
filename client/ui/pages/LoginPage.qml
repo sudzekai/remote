@@ -36,14 +36,14 @@ Rectangle {
                     Column {
                         anchors.left:parent.left;anchors.leftMargin:68;anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter;spacing:4
                         LabelText { text:modelData.name;font.pixelSize:17;font.weight:Font.DemiBold;width:parent.width }
-                        LabelText { text:modelData.addr;color:dim;width:parent.width }
+                        LabelText { text:modelData.addr;color:win.dim;width:parent.width }
                     }
                     MouseArea { anchors.fill:parent;enabled:!busy;onClicked:choose(index);cursorShape:Qt.PointingHandCursor }
                 }
             }
             RemoteButton { symbol:"\uf64d";text:"Добавить сервер";enabled:!busy;onClicked:choose(-1) }
             RemoteButton {text:"Remote Admin";enabled:!busy;onClicked:adminPanel.openPanel()}
-            LabelText { text:"Учётные записи хранятся на каждом\nсервере отдельно.";color:dim;lineHeight:1.35 }
+            LabelText { text:"Учётные записи хранятся на каждом\nсервере отдельно.";color:win.dim;lineHeight:1.35 }
         }
         Rectangle {
             Layout.preferredWidth: 470;Layout.fillWidth:true; implicitHeight:form.implicitHeight+56

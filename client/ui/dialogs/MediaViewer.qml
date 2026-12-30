@@ -15,12 +15,15 @@ Popup {
     readonly property var file:list[pos]||({})
     readonly property bool movie:file.kind==="video"
     readonly property string src:transfers[file.file]?.url||""
-    function show(items,i){pos=i;list=items;zoom=1;open();galleryStage.forceActiveFocus()}
-    function step(d){pos=(pos+list.length+d)%list.length;zoom=1;galleryStage.forceActiveFocus()}
+    function show(items,i){pos=i;list=items;zoom=1;open();contentItem.forceActiveFocus()}
+    function step(d){pos=(pos+list.length+d)%list.length;zoom=1;contentItem.forceActiveFocus()}
     function expand(){if(!full){prior=win.visibility;win.showFullScreen()}else win.visibility=prior;full=!full}
-    onClosed:{player.stop();if(full)expand();list=[]}
+    onClosed:{if(full)expand();list=[]}
     background:Rectangle {color:Qt.alpha(Qt.darker(dark?surface:ink,2),.93)}
-    contentItem:FocusScope {
+    contentItem:Loader {
+        active:viewer.visible
+        focus:true
+        sourceComponent:FocusScope {
         id:galleryStage;focus:true
         Keys.priority:Keys.BeforeItem
         Keys.onLeftPressed:viewer.step(-1)
@@ -32,7 +35,7 @@ Popup {
             contentWidth:width*viewer.zoom;contentHeight:height*viewer.zoom
             boundsBehavior:Flickable.StopAtBounds
             Image {id:photo;visible:!viewer.movie;width:pan.contentWidth;height:pan.contentHeight
-                source:visible?viewer.src:"";asynchronous:true;fillMode:Image.PreserveAspectFit;autoTransform:true}
+                cache:false;source:visible?hub.imageUrl(viewer.src):"";asynchronous:true;fillMode:Image.PreserveAspectFit;autoTransform:true}
             VideoOutput {id:movieView;visible:viewer.movie;width:pan.width;height:pan.height}
             MouseArea {width:pan.contentWidth;height:pan.contentHeight
                 onWheel:e=>{if(!viewer.movie)viewer.zoom=Math.max(1,Math.min(6,viewer.zoom+Math.sign(e.angleDelta.y)*.25))}
@@ -63,6 +66,7 @@ Popup {
             ToolIcon {visible:!viewer.movie;glyph:"\uf62d";hint:"Уменьшить";enabled:viewer.zoom>1;onClicked:viewer.zoom=Math.max(1,viewer.zoom-.5)}
             RemoteButton {visible:!viewer.movie;text:viewer.pos+1+" / "+viewer.list.length+"    "+Math.round(viewer.zoom*100)+"%";onClicked:viewer.zoom=1}
             ToolIcon {visible:!viewer.movie;glyph:"\uf62c";hint:"Увеличить";enabled:viewer.zoom<6;onClicked:viewer.zoom=Math.min(6,viewer.zoom+.5)}
+        }
         }
     }
 }

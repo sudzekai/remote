@@ -11,5 +11,5 @@ Rectangle {
     Rectangle {anchors.fill:parent;z:5;visible:parent.highlight&&win.joined&&win.speakers.includes(parent.uid)
         border.color:positive;border.width:3;radius:parent.radius;color:"transparent"}
     LabelText {visible:!avatars[parent.uid];anchors.centerIn:parent;text:parent.nick.slice(0,1).toUpperCase();font.pixelSize:parent.initialSize;font.bold:true;color:nickColor(parent.uid)}
-    Image {anchors.fill:parent;fillMode:Image.PreserveAspectCrop;source:avatars[parent.uid]||"";mipmap:true}
+    Image {anchors.fill:parent;fillMode:Image.PreserveAspectCrop;cache:false;source:visible?hub.imageUrl(avatars[parent.uid]||""):"";mipmap:true}
 }

@@ -69,7 +69,7 @@ Popup {
             visible:soundDialog.tab==="Звук";spacing:9
             RowLayout {
                 visible:!videoFull
-                LabelText { text:"Микрофон";color:dim;Layout.preferredWidth:120 }
+                LabelText { text:"Микрофон";color:win.dim;Layout.preferredWidth:120 }
                 Picker { id:device;Layout.fillWidth:true;Layout.preferredWidth:260;model:hub.devices(false);currentIndex:hub.deviceIndex(false);onActivated:{
                     if(!hub.chooseDevice(false,currentIndex))currentIndex=hub.deviceIndex(false)
                     refreshMic()
@@ -125,20 +125,20 @@ Popup {
                     }
                     LabelText {
                         Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:13
-                        color:soundDialog.problem?negative:dim
+                        color:soundDialog.problem?negative:win.dim
                         text:soundDialog.problem||(deaf?"Сначала включите наушники.":soundDialog.testing?
                             (soundDialog.restoreMic?"Вас слышно только в наушниках. После проверки микрофон снова включится в канале.":"Проверка идёт локально. Собеседники вас не слышат."):
                             "Наденьте наушники, чтобы избежать эха. Во время проверки ваш голос не передаётся в канал.")
                     }
                     LabelText {
-                        visible:krisp;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:13;color:dim
+                        visible:krisp;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:13;color:win.dim
                         text:"Для сравнения с RNNoise выберите обычный микрофон вместо Krisp."
                     }
                 }
             }
             RowLayout {
                 visible:!videoFull
-                LabelText {text:"Вывод звука";color:dim;Layout.preferredWidth:120}
+                LabelText {text:"Вывод звука";color:win.dim;Layout.preferredWidth:120}
                 Picker {id:outputPicker;Layout.fillWidth:true;Layout.preferredWidth:260;model:hub.devices(true);currentIndex:hub.deviceIndex(true)
                     onActivated:{
                         if(!hub.chooseDevice(true,currentIndex)){currentIndex=hub.deviceIndex(true);soundDialog.problem="Не удалось переключить вывод звука."}
@@ -147,7 +147,7 @@ Popup {
                 }
             }
             RowLayout {
-                LabelText { text:deaf?"Звук отключён":"Общий звук";color:deaf?negative:dim }
+                LabelText { text:deaf?"Звук отключён":"Общий звук";color:deaf?negative:win.dim }
                 Level { id:master;Layout.fillWidth:true;from:0;to:100;value:hub.sound("master",100);enabled:!deaf;onMoved:hub.master(value);Accessible.name:"Общий звук" }
                 LabelText {text:deaf?"0 %":Math.round(master.value)+" %";Layout.preferredWidth:50}
             }
@@ -169,7 +169,7 @@ Popup {
                     RemoteButton {text:"Сбросить баннер";onClicked:hub.send({op:"userBanner",text:""})}
                     RemoteButton {text:"Профиль";onClicked:win.openProfile(win.me)}
                 }
-                LabelText {text:"Регистрация   ·   "+memberDate(profiles[me]?.created);color:dim;font.pixelSize:13}
+                LabelText {text:"Регистрация   ·   "+memberDate(profiles[me]?.created);color:win.dim;font.pixelSize:13}
                 LabelText {text:"Цвет имени";font.bold:true}
                 RowLayout {
                     spacing:8
@@ -188,12 +188,12 @@ Popup {
                         }
                     }
                 }
-                LabelText {text:"Отображаемое имя";color:dim}
+                LabelText {text:"Отображаемое имя";color:win.dim}
                 RowLayout {
                     Field {id:nickEdit;maximumLength:32}
                     RemoteButton {text:"Сохранить";main:true;onClicked:hub.send({op:"nickname",name:nickEdit.text})}
                 }
-                LabelText {text:"Смена пароля";color:dim}
+                LabelText {text:"Смена пароля";color:win.dim}
                 Field {id:oldPassword;placeholderText:"Текущий пароль";echoMode:TextInput.Password}
                 Field {id:newPassword;placeholderText:"Новый пароль · от 8 символов";echoMode:TextInput.Password}
                 RowLayout { RemoteButton {text:"Изменить пароль";enabled:oldPassword.text.length>0&&newPassword.text.length>=8;onClicked:{
@@ -237,15 +237,15 @@ Popup {
                         }
                     }
                 }
-                LabelText {text:keyError||"Выберите кнопку и нажмите A–Z, цифру, пробел или F1–F12. Можно добавить Ctrl, Shift и Alt. Сочетания работают в голосовом канале и в фоне.";Layout.fillWidth:true;wrapMode:Text.Wrap;color:dim}
+                LabelText {text:keyError||"Выберите кнопку и нажмите A–Z, цифру, пробел или F1–F12. Можно добавить Ctrl, Shift и Alt. Сочетания работают в голосовом канале и в фоне.";Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim}
                 RemoteCheck {text:"Нажми и говори";checked:ptt;onClicked:{ptt=checked;hub.option("ptt",ptt?1:0)}}
-                LabelText {visible:ptt;text:"Включите микрофон и удерживайте выбранные клавиши во время речи.";Layout.fillWidth:true;wrapMode:Text.Wrap;color:dim}
+                LabelText {visible:ptt;text:"Включите микрофон и удерживайте выбранные клавиши во время речи.";Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim}
             }
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                 visible:soundDialog.tab==="Оверлей";spacing:9
                 RemoteCheck {text:"Показывать участников поверх окон";checked:overlayEnabled;onClicked:{overlayEnabled=checked;hub.option("overlay",checked?1:0)}}
-                LabelText {text:"Монитор";color:dim}
+                LabelText {text:"Монитор";color:win.dim}
                 Picker {
                     id:overlayMonitor;Layout.fillWidth:true
                     model:displayOptions.map(s=>s.name)
@@ -255,7 +255,7 @@ Popup {
                         hub.chooseDisplay(chosenDisplay);voiceOverlay.place()
                     }
                 }
-                LabelText {text:"Положение";color:dim}
+                LabelText {text:"Положение";color:win.dim}
                 Picker {
                     Layout.fillWidth:true;model:["Левый край","Правый край","Верхний край","Нижний край"]
                     currentIndex:win.overlayEdge
@@ -281,7 +281,7 @@ Popup {
                     }
                     LabelText {text:win.transparency+" %";Layout.preferredWidth:48;horizontalAlignment:Text.AlignRight}
                 }
-                LabelText {text:"Аватар и имя говорящего остаются непрозрачными.";color:dim}
+                LabelText {text:"Аватар и имя говорящего остаются непрозрачными.";color:win.dim}
             }
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
@@ -315,11 +315,11 @@ Popup {
                 visible:soundDialog.tab==="Уведомления";spacing:9
                 LabelText {text:"Всплывающие уведомления Remote";font.bold:true}
                 Picker {Layout.fillWidth:true;model:["Отключены","Только упоминания","Все сообщения"];currentIndex:alerts;onActivated:{alerts=currentIndex;hub.notifications(currentIndex);toast.hide()}}
-                LabelText {text:"Положение на экране";color:dim}
+                LabelText {text:"Положение на экране";color:win.dim}
                 Picker {Layout.fillWidth:true;enabled:alerts>0;model:["Слева вверху","Справа вверху","Слева внизу","Справа внизу"];currentIndex:toastCorner;onActivated:{toastCorner=currentIndex;hub.option("toastCorner",currentIndex)}}
                 LabelText {text:"Звук сообщений";font.bold:true}
                 Picker {Layout.fillWidth:true;model:["Отключён","Только упоминания","Все сообщения"];currentIndex:audioAlerts;onActivated:{audioAlerts=currentIndex;hub.option("audioAlerts",currentIndex)}}
-                LabelText {text:"Введите @ в чате и выберите участника.";color:dim}
+                LabelText {text:"Введите @ в чате и выберите участника.";color:win.dim}
             }
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
@@ -375,7 +375,7 @@ Popup {
                     }}
                     RemoteButton {text:"Сохранить образец";onClicked:styleMessage.text=hub.exportTheme(chosenStyle)?"Файл темы сохранён":"Файл не сохранён"}
                 }
-                LabelText {id:styleMessage;Layout.fillWidth:true;color:dim;wrapMode:Text.Wrap}
+                LabelText {id:styleMessage;Layout.fillWidth:true;color:win.dim;wrapMode:Text.Wrap}
             }
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
@@ -387,7 +387,7 @@ Popup {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                 visible:admin&&soundDialog.tab==="Модерация";spacing:9
                 Layout.fillHeight:true
-                LabelText {text:"Регистрация · "+modeNames[modeKeys.indexOf(registration)];color:dim}
+                LabelText {text:"Регистрация · "+modeNames[modeKeys.indexOf(registration)];color:win.dim}
                 RowLayout {
                     visible:registration==="invite"
                     Picker {id:invitePeriod;Layout.fillWidth:true;model:["15 минут","1 час","24 часа","7 дней"];currentIndex:1}
@@ -398,7 +398,7 @@ Popup {
                     Field {readOnly:true;text:issuedCode;font.pixelSize:13}
                     RemoteButton {text:"Копировать";onClicked:{hub.copyCode(issuedCode);moderationInfo="Скопировано"}}
                 }
-                LabelText {visible:registration==="invite";text:issuedCode?"Одноразовый код до "+memberDate(codeUntil,true):"Каждый код действует один раз.";color:dim}
+                LabelText {visible:registration==="invite";text:issuedCode?"Одноразовый код до "+memberDate(codeUntil,true):"Каждый код действует один раз.";color:win.dim}
                 ColumnLayout {
                     visible:registration==="closed";Layout.fillWidth:true
                     RowLayout {
@@ -413,7 +413,7 @@ Popup {
                     }
                 }
                 LabelText {visible:!!moderationInfo;text:moderationInfo;color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                LabelText {text:"Ограничения · "+Object.keys(limits).filter(id=>features.some(f=>restriction(id,f))).length;color:dim}
+                LabelText {text:"Ограничения · "+Object.keys(limits).filter(id=>features.some(f=>restriction(id,f))).length;color:win.dim}
                 ListView {
                     Layout.fillWidth:true;Layout.preferredHeight:Math.min(count*43,126);visible:count>0;clip:true;spacing:4
                     model:Object.keys(limits).filter(id=>features.some(f=>restriction(id,f)))
@@ -423,11 +423,11 @@ Popup {
                         RemoteButton {text:"Ограничения";enabled:modelData!==me&&(creator||!profiles[modelData]?.admin);onClicked:{limitDialog.uid=modelData;moderationInfo="";limitDialog.open()}}
                     }
                 }
-                LabelText { text:"Заблокированные   /   "+bans.length;color:dim }
+                LabelText { text:"Заблокированные   /   "+bans.length;color:win.dim }
             ListView {
                 Layout.fillHeight:true;Layout.fillWidth:true;clip:true;spacing:8
                 model:bans
-                LabelText {visible:bans.length===0;text:"Блокировок нет";color:dim}
+                LabelText {visible:bans.length===0;text:"Блокировок нет";color:win.dim}
                 delegate: RowLayout {
                     width:ListView.view.width
                     property var user:offlineNames.concat(people).find(p=>p.id===modelData)||({id:modelData})

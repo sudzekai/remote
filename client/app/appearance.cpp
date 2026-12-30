@@ -1,6 +1,6 @@
 #include "bridge.h"
 #include <commdlg.h>
-#include <QImageReader>
+#include "images.h"
 #include <QPainter>
 #include <QPainterPath>
 #include <QBuffer>
@@ -72,7 +72,7 @@ QString Bridge::roundedImage(const QString &data,int width,int height,qreal radi
     QImageReader reader(&source,"JPEG");
     const auto size=reader.size();
     if(!size.isValid()||size.width()>bounds.width()||size.height()>bounds.height())return {};
-    auto image=reader.read();
+    auto image=Images::read(reader);
     if(image.isNull())return {};
     const auto crop=QSizeF(width,height).scaled(image.size(),Qt::KeepAspectRatio);
     const QRectF region((image.width()-crop.width())/2,(image.height()-crop.height())/2,crop.width(),crop.height());
@@ -98,7 +98,7 @@ QVariantMap Bridge::selectImage(bool banner,bool personal) {
     QSize size=reader.size();
     if(!size.isValid()||qint64(size.width())*size.height()>80000000)return {{"error","Выберите изображение до 80 Мп"}};
     if(size.width()>bounds.width()||size.height()>bounds.height())reader.setScaledSize(size.scaled(bounds,Qt::KeepAspectRatio));
-    auto image=reader.read();
+    auto image=Images::read(reader);
     if(image.isNull())return {{"error","Не удалось открыть изображение"}};
     if(image.width()>bounds.width()||image.height()>bounds.height())image=image.scaled(bounds,Qt::KeepAspectRatio,Qt::SmoothTransformation);
     for(int quality:{87,72,55,40,25}){

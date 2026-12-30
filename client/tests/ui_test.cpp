@@ -45,8 +45,30 @@ int main(int argc, char **argv) {
     check("soundDialog.close(); adminPanel.open(); adminPanel.visible");
     check("adminPanel.close(); connected=true; me='alice'; stage.visible");
     check("people=[{id:'alice',name:'Alice',voice:true},{id:'bob',name:'Bob',voice:false}]; voicePeople.length===1");
+    check("admin=true; soundDialog.open(); soundDialog.visible");
+    int tabIndex=0;
+    for(const auto &tab:QStringList{"Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Модерация"}){
+        check("soundDialog.tab='"+tab+"'; soundDialog.visible");
+        if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))
+            window->grabWindow().scaledToWidth(1000).save(QString("settings%1.png").arg(++tabIndex));
+    }
+    check("soundDialog.close(); admin=false; !admin");
     check("openProfile('bob'); mini.visible");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().copy(440,160,420,480).save("profile.png");
     check("mini.close(); serverDrawer.open(); serverDrawer.visible");
+    check("serverDrawer.visible");
+    check("serverDrawer.visible");
+    auto address=window->findChild<QObject*>("serverAddress");
+    if(!address){
+        auto find=[](auto &self,QQuickItem *item)->QQuickItem*{
+            if(item->objectName()=="serverAddress")return item;
+            for(auto child:item->childItems())if(auto hit=self(self,child))return hit;
+            return nullptr;
+        };
+        address=find(find,window->contentItem());
+    }
+    if(!address||address->property("color").value<QColor>()!=window->property("dim").value<QColor>())return 1;
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().copy(0,0,350,180).save("drawer.png");
     check("serverDrawer.close(); voiceSpace=true; voiceSpace");
     check("backToChat(); !voiceSpace");
     check("addMessage({id:'alice',name:'Alice',mid:'1',text:'**Hello**'}); historyModel.count===1");
@@ -54,6 +76,30 @@ int main(int argc, char **argv) {
     check("camDialog.open(); camDialog.visible");
     check("camDialog.close(); viewer.open(); viewer.visible");
     check("viewer.close(); hub.closeRoom(''); loginPage.visible && historyModel.count===0");
+    check("!viewer.contentItem.item && camDialog.visible===false && !mini.cover && !joined && !feeds.length");
+    Video video;
+    QVideoSink sink;
+    video.output(&sink);
+    if(video.idle())return 1;
+    video.detach(&sink);
+    if(!video.idle())return 1;
+    Images images;
+    for(int i=0;i<80;i++){
+        QImage sample(512,512,QImage::Format_RGB32);sample.fill(i);
+        auto path=data.filePath(QString::number(i)+".png");
+        if(!sample.save(path))return 1;
+        auto id=bridge.imageUrl(QUrl::fromLocalFile(path)).section('/',3);
+        if(images.requestImage(id,nullptr,{}).isNull()||Images::bytes()>(48LL<<20))return 1;
+    }
+    const auto uri=bridge.imageUrl(QUrl("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+    if(images.requestImage(uri.section('/',3),nullptr,{}).isNull())return 1;
+    images.clear();
+    if(Images::bytes())return 1;
+    for(int round=0;round<qEnvironmentVariableIntValue("REMOTE_LOAD_ROUNDS");++round){
+        check("connected=true; me='alice'; joined=true; people=[{id:'bob',name:'Bob',voice:true,camera:true}]; voiceSpace=true; viewer.open(); viewer.visible");
+        check("viewer.close(); hub.join(false,false); joined=false; hub.closeRoom(''); !feeds.length && !shots.Vbob && !viewer.contentItem.item && !historyModel.count");
+        if(round%10==0)engine.collectGarbage();
+    }
     check("removeServer(0); servers.length===0 && hub.saved().length===0");
     return failed ? 1 : 0;
 }

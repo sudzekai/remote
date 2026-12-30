@@ -136,7 +136,7 @@ ApplicationWindow {
         id:watchDelay;interval:85
         onTriggered:{
             if(!joined){hub.keepAwake(false);previewQueue=[];return}
-            const live=voiceSpace&&!adminPanel.visible&&win.visible
+            const live=voiceSpace&&!adminPanel.visible&&win.visible&&win.visibility!==Window.Minimized
                 ? rules.liveFeeds(voicePeople,me,focused,videoFull,showCamera) : []
             hub.keepAwake(presenting||(win.visibility!==Window.Minimized&&live.some(k=>k[0]==="V")))
             hub.send({op:"watch",live:live,stills:previewQueue})
@@ -150,7 +150,7 @@ ApplicationWindow {
     onShowCameraChanged:watchDelay.restart()
     onFocusedChanged:watchDelay.restart()
     onVideoFullChanged:watchDelay.restart()
-    Connections {target:win;function onVisibleChanged(){watchDelay.restart()}}
+    Connections {target:win;function onVisibilityChanged(){watchDelay.restart()}}
     Connections {target:adminPanel;function onVisibleChanged(){watchDelay.restart()}}
     function syncFeeds(){
         const keys=[]
@@ -304,7 +304,6 @@ ApplicationWindow {
     property bool searching:false
     property var drafts:[]
     property var transfers:({})
-    property var attachmentFrames:({})
     property bool sending:false
     readonly property bool canPost:!sending&&!textLocked&&drafts.every(f=>f.state==="ready")
     function bytes(n){return (n>=1048576?(n/1048576).toFixed(1)+" МБ":Math.ceil(n/1024)+" КБ").replace(".",",")}
@@ -516,7 +515,6 @@ ApplicationWindow {
         function onDownloadChanged(id,item){transfers=Object.assign({},transfers,{[id]:item})}
         function onLatency(ms){ping=ms}
         function onSnapshot(key,image,blur){if(feeds.includes(key)){let map=Object.assign({},shots);map[key]={image:image,blur:blur};shots=map}}
-        function onPosterReady(id,jpeg){attachmentFrames=Object.assign({},attachmentFrames,{[id]:"data:image/jpeg;base64,"+jpeg})}
         function onNote(text){notice=text}
         function onStats(text){metrics=text}
         function onEnded(){presenting=false;metrics=""}
@@ -528,7 +526,7 @@ ApplicationWindow {
             mini.close();mini.cover="";callStats={};sentCounts={};liveSeconds=0;busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
             limits={};issuedCode="";moderationInfo="";staffPassword.clear();staffLogin.clear();staffName.clear()
             limitDialog.close();deleteDialog.close();registration="open"
-            mediaMenu.close();transfers={};attachmentFrames={};sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
+            mediaMenu.close();transfers={};sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
         }
         function onEventData(m) {
             switch(m.op){

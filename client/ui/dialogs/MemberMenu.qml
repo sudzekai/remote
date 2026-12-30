@@ -18,8 +18,8 @@ Popup {
     contentItem:ColumnLayout {
         spacing:7
         LabelText {text:memberMenu.who.name||memberMenu.targetId;Layout.fillWidth:true;font.bold:true;color:nickColor(memberMenu.targetId)}
-        LabelText {text:"Регистрация   ·   "+memberDate(memberMenu.who.created);color:dim;font.pixelSize:13}
-        LabelText {text:memberMenu.who.away?"Был в сети   ·   "+memberDate(memberMenu.who.lastSeen,true):"Сейчас в сети";color:memberMenu.who.away?dim:positive;font.pixelSize:13}
+        LabelText {text:"Регистрация   ·   "+memberDate(memberMenu.who.created);color:win.dim;font.pixelSize:13}
+        LabelText {text:memberMenu.who.away?"Был в сети   ·   "+memberDate(memberMenu.who.lastSeen,true):"Сейчас в сети";color:memberMenu.who.away?win.dim:positive;font.pixelSize:13}
         RemoteButton {
             Layout.fillWidth:true
             text:win.localMuted(memberMenu.targetId)?"Включить звук для меня":"Отключить звук для меня"

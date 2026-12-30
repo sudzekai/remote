@@ -64,6 +64,7 @@ void Bridge::requestFrame(QString key) {
         if(!remote)remote=std::make_unique<Video>();
         v=remote.get();
     }
+    v->stillAge.start();
     v->thumbnail=[this,key](QImage img){
         auto uri=[&](int size){
             QByteArray bytes;QBuffer buf(&bytes);buf.open(QIODevice::WriteOnly);

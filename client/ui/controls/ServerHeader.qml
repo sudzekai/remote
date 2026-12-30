@@ -17,7 +17,7 @@ Rectangle {
     }
     Image {
         anchors.fill:parent;mipmap:true
-        source:headerCard.banner&&width>0&&height>0?hub.roundBanner(headerCard.banner,Math.round(width),Math.round(height),headerCard.radius):""
+        cache:false;source:visible?hub.imageUrl(headerCard.banner&&width>0&&height>0?hub.roundBanner(headerCard.banner,Math.round(width),Math.round(height),headerCard.radius):""):""
     }
     Rectangle {
         anchors.fill:parent;radius:parent.radius
@@ -32,7 +32,7 @@ Rectangle {
             Layout.preferredWidth:44;Layout.preferredHeight:44;radius:13;color:headerCard.tint
     SnowCap {raised:true}
             LabelText {anchors.centerIn:parent;visible:!headerCard.logo;text:headerCard.title.slice(0,1).toUpperCase();font.pixelSize:21;font.bold:true;color:"white"}
-            Image {anchors.fill:parent;source:headerCard.logo;mipmap:true}
+            Image {anchors.fill:parent;cache:false;source:visible?hub.imageUrl(headerCard.logo):"";mipmap:true}
         }
         LabelText {text:headerCard.title;Layout.fillWidth:true;font.pixelSize:17;font.bold:true;color:"white";wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;textFormat:Text.PlainText}
     }

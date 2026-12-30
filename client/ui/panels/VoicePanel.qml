@@ -34,7 +34,7 @@ Rectangle {
         }
         Button {
             Layout.fillWidth:true;implicitHeight:26;enabled:joined||!voiceLocked
-            contentItem:LabelText {text:"ГОЛОСОВОЙ ЧАТ   |   "+voicePeople.length;color:voiceSpace?accent:dim;font.pixelSize:12;font.bold:true
+            contentItem:LabelText {text:"ГОЛОСОВОЙ ЧАТ   |   "+voicePeople.length;color:voiceSpace?accent:win.dim;font.pixelSize:12;font.bold:true
                 LabelText {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.family:bootstrap.name;text:"\uf285";color:parent.color}
             }
             background:Rectangle {radius:9;color:parent.hovered?tint:"transparent";SnowCap {}}
@@ -42,13 +42,13 @@ Rectangle {
         }
         Rectangle {
             visible:!!firstScreen;Layout.fillWidth:true;implicitHeight:Math.min(win.height*.14,112);radius:12;color:input
-            Cover {anchors.fill:parent;anchors.margins:3;fillMode:Image.PreserveAspectFit;source:shots[firstScreen]?.image||""}
+            Cover {anchors.fill:parent;anchors.margins:3;fillMode:Image.PreserveAspectFit;mediaSource:shots[firstScreen]?.image||""}
             LabelText {anchors.centerIn:parent;font.family:bootstrap.name;text:"\uf341";font.pixelSize:22;color:shots[firstScreen]?"white":ink}
             MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:openVoice()}
         }
         ListView {
             Layout.fillHeight:true;Layout.fillWidth:true;model:voicePeople;clip:true;spacing:12
-            LabelText {visible:!voicePeople.length;text:"Здесь пока никого нет";color:dim;font.pixelSize:13}
+            LabelText {visible:!voicePeople.length;text:"Здесь пока никого нет";color:win.dim;font.pixelSize:13}
             delegate:ColumnLayout {
                 id:person
                 width:ListView.view.width;spacing:2
@@ -68,21 +68,21 @@ Rectangle {
                 }
                 RowLayout {
                     visible:person.who.voice&&person.who.id!==me;Layout.fillWidth:true
-                    LabelText {visible:!!person.who.screen;text:"Голос";color:dim;font.pixelSize:12;Layout.preferredWidth:42}
+                    LabelText {visible:!!person.who.screen;text:"Голос";color:win.dim;font.pixelSize:12;Layout.preferredWidth:42}
                     Level {id:personal;enabled:!win.localMuted(person.who.id);objectName:"personalVolume";Layout.fillWidth:true;from:0;to:400;live:true;value:hub.volume(person.who.id);onMoved:hub.setVolume(person.who.id,Math.round(value));Accessible.name:"Громкость "+person.who.name}
-                    LabelText {text:personal.enabled?Math.round(personal.value)+" %":"Мут";font.pixelSize:12;color:dim;Layout.preferredWidth:44}
+                    LabelText {text:personal.enabled?Math.round(personal.value)+" %":"Мут";font.pixelSize:12;color:win.dim;Layout.preferredWidth:44}
                 }
                 RowLayout {
                     visible:!!person.who.screen&&person.who.id!==me;Layout.fillWidth:true
-                    LabelText {text:"Экран";color:dim;font.pixelSize:12;Layout.preferredWidth:42}
+                    LabelText {text:"Экран";color:win.dim;font.pixelSize:12;Layout.preferredWidth:42}
                     ScreenLevel {id:screenAudio;member:person.who.id}
-                    LabelText {text:Math.round(screenAudio.value)+" %";font.pixelSize:12;color:dim;Layout.preferredWidth:44}
+                    LabelText {text:Math.round(screenAudio.value)+" %";font.pixelSize:12;color:win.dim;Layout.preferredWidth:44}
                 }
             }
         }
         RowLayout {
             visible:!!callStats.active;Layout.fillWidth:true
-            LabelText {text:"Звонок";color:dim;font.pixelSize:13;Layout.fillWidth:true}
+            LabelText {text:"Звонок";color:win.dim;font.pixelSize:13;Layout.fillWidth:true}
             LabelText {text:clockText(callDuration);color:positive;font.pixelSize:13}
         }
         Rectangle {
@@ -93,7 +93,7 @@ Rectangle {
                     visible:win.joined;Layout.fillWidth:true;spacing:8
                     Rectangle {
                         id:pingBadge
-                        readonly property color signalColor:ping<0?dim:ping<150?positive:negative
+                        readonly property color signalColor:ping<0?win.dim:ping<150?positive:negative
                         implicitHeight:32;implicitWidth:pingRow.implicitWidth+20;radius:11
                         color:Qt.alpha(signalColor,dark ? 0.13 : 0.09);border.color:Qt.alpha(signalColor,.23)
                         RowLayout {
@@ -158,7 +158,7 @@ Rectangle {
                 ColumnLayout {
                     spacing:1;Layout.fillWidth:true;Layout.minimumWidth:0
                     LabelText {text:accountCard.nickname;font.bold:true;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight}
-                    LabelText {text:creator?"Создатель":admin?"Администратор":"Участник";color:dim;font.pixelSize:12}
+                    LabelText {text:creator?"Создатель":admin?"Администратор":"Участник";color:win.dim;font.pixelSize:12}
                 }
                 SettingsButton {objectName:"settingsButton";implicitHeight:36;Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
             }

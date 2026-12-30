@@ -109,7 +109,7 @@ Popup {
                     Image {source:"qrc:/remote.png";anchors.left:parent.left;anchors.leftMargin:14;y:9;width:42;height:42;mipmap:true}
                     LabelText {text:"Remote Admin";x:14;y:56;font.bold:true;font.pixelSize:21}
                 }
-                LabelText {text:adminPanel.linked?apiAddress.text:"Управление API";color:dim;Layout.fillWidth:true;elide:Text.ElideRight}
+                LabelText {text:adminPanel.linked?apiAddress.text:"Управление API";color:win.dim;Layout.fillWidth:true;elide:Text.ElideRight}
                 Repeater {
                     model:adminPanel.linked&&adminPanel.room?["Обзор","Оформление","Участники","Хранилище","Голос и видео","Мониторинг","Журнал"]:[]
                     RemoteButton {text:modelData;implicitHeight:32;Layout.fillWidth:true;main:adminPanel.page===index;onClicked:adminPanel.section=index}
@@ -129,7 +129,7 @@ Popup {
                         Column {
                             x:14;anchors.verticalCenter:parent.verticalCenter;spacing:4;width:parent.width-28
                             LabelText {text:modelData.name;width:parent.width;font.bold:true}
-                            LabelText {text:modelData.online+" онлайн · всего "+modelData.users;color:dim;font.pixelSize:12}
+                            LabelText {text:modelData.online+" онлайн · всего "+modelData.users;color:win.dim;font.pixelSize:12}
                         }
                         MouseArea {anchors.fill:parent;onClicked:{adminPanel.selectedId=modelData.id;adminPanel.send("list")}}
                     }
@@ -150,7 +150,7 @@ Popup {
             ColumnLayout {
                 anchors.centerIn:parent;width:400;spacing:12;enabled:!adminPanel.waiting
                 LabelText {text:"Вход создателя API";font.pixelSize:20;font.bold:true}
-                LabelText {text:"Подключение не прервёт текущий звонок.";color:dim}
+                LabelText {text:"Подключение не прервёт текущий звонок.";color:win.dim}
                 Field {id:apiAddress;placeholderText:"Домен или IP:порт API";onTextEdited:{apiTls.clear();adminPassword.clear()}}
                 Field {id:apiTls;visible:/^[0-9.]+(:[0-9]+)?$/.test(apiAddress.text)||apiAddress.text.startsWith("[");placeholderText:"Имя TLS для IP"}
                 Field {id:adminLogin;placeholderText:"Логин создателя";maximumLength:32}
@@ -175,9 +175,9 @@ Popup {
                     visible:adminPanel.page===0;Layout.fillWidth:true;spacing:12
                 LabelText {text:"Параметры сервера";font.bold:true}
                 Field {id:roomName;placeholderText:"Уникальное имя сервера";maximumLength:40}
-                RowLayout {LabelText {text:"Регистрация";color:dim} Picker {id:registrationPicker;model:modeNames;currentIndex:2;Layout.fillWidth:true}}
+                RowLayout {LabelText {text:"Регистрация";color:win.dim} Picker {id:registrationPicker;model:modeNames;currentIndex:2;Layout.fillWidth:true}}
                 Field {visible:!adminPanel.room;id:createSecret;echoMode:TextInput.Password;placeholderText:"Пароль профиля создателя на этом сервере"}
-                LabelText {visible:!adminPanel.room;text:"Для входа в комнату используйте логин создателя API и этот отдельный пароль.";wrapMode:Text.Wrap;Layout.fillWidth:true;color:dim}
+                LabelText {visible:!adminPanel.room;text:"Для входа в комнату используйте логин создателя API и этот отдельный пароль.";wrapMode:Text.Wrap;Layout.fillWidth:true;color:win.dim}
                 RowLayout {
                     RemoteButton {text:adminPanel.room?"Сохранить":"Создать";main:true
                         enabled:!!roomName.text.trim()&&(!!adminPanel.room||createSecret.text.length>=8)
@@ -215,7 +215,7 @@ Popup {
                         ColumnLayout {
                             Layout.fillWidth:true;spacing:2
                             LabelText {text:modelData.name;Layout.fillWidth:true;font.bold:true}
-                            LabelText {text:"@"+modelData.id+(modelData.creator?" · Создатель":modelData.banned?" · Бан":modelData.admin?" · Администратор":"");font.pixelSize:12;Layout.fillWidth:true;color:dim}
+                            LabelText {text:"@"+modelData.id+(modelData.creator?" · Создатель":modelData.banned?" · Бан":modelData.admin?" · Администратор":"");font.pixelSize:12;Layout.fillWidth:true;color:win.dim}
                         }
                         RemoteButton {visible:!modelData.creator&&!modelData.banned;text:modelData.admin?"Снять права":"Назначить админом"
                             onClicked:adminPanel.send("setAdmin",{target:modelData.id,value:!modelData.admin})}
@@ -253,13 +253,13 @@ Popup {
                     ListView {
                         id:inventory;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:5
                         model:rules.sortedFiles(adminPanel.room?.storage?.files||[],sortFiles.currentIndex,dupes.checked)
-                        LabelText {anchors.centerIn:parent;visible:inventory.count===0;color:dim;text:"Список пуст"}
+                        LabelText {anchors.centerIn:parent;visible:inventory.count===0;color:win.dim;text:"Список пуст"}
                         delegate:Rectangle {
                             width:inventory.width;height:56;radius:10;color:adminPanel.marked.includes(modelData.file)?tint:input
                             Column {
                                 x:12;y:6;spacing:2;width:parent.width-24
                                 LabelText {width:parent.width;text:modelData.filename+"   ·   "+(modelData.size/1048576).toFixed(2)+" МБ"}
-                                LabelText {width:parent.width;text:"@"+modelData.id+"   ·   "+Qt.formatDateTime(new Date(modelData.time),"dd.MM.yyyy hh:mm")+(dupes.checked?"   ·   "+modelData.digest.slice(0,12):"");color:dim;font.pixelSize:12}
+                                LabelText {width:parent.width;text:"@"+modelData.id+"   ·   "+Qt.formatDateTime(new Date(modelData.time),"dd.MM.yyyy hh:mm")+(dupes.checked?"   ·   "+modelData.digest.slice(0,12):"");color:win.dim;font.pixelSize:12}
                             }
                             MouseArea {anchors.fill:parent;onClicked:{
                                 const id=modelData.file, list=adminPanel.marked
@@ -287,14 +287,14 @@ Popup {
                         LabelText {text:"Отключение при бездействии, мин"}
                         Field {id:idleMinutes;validator:IntValidator {bottom:0;top:1440}}
                     }
-                    LabelText {text:"0 отключает таймер. Учитываются голос, трансляции и сообщения.";wrapMode:Text.Wrap;color:dim;Layout.fillWidth:true}
+                    LabelText {text:"0 отключает таймер. Учитываются голос, трансляции и сообщения.";wrapMode:Text.Wrap;color:win.dim;Layout.fillWidth:true}
                     RemoteButton {text:"Сохранить";main:true;enabled:videoHeight.acceptableInput&&videoFPS.acceptableInput&&videoMbps.acceptableInput&&idleMinutes.acceptableInput
                         onClicked:adminPanel.send("videoLimits",{video:{Height:Number(videoHeight.text),FPS:Number(videoFPS.text),Mbps:Number(videoMbps.text),Idle:Number(idleMinutes.text)}})}
                     Item {Layout.fillHeight:true}
                 }
                 ColumnLayout {
                     visible:adminPanel.page===5;Layout.fillWidth:true;Layout.fillHeight:true;spacing:12
-                    LabelText {text:"Весь сервер   ·   API "+adminPanel.apiRelease+"   ·   "+(adminPanel.stats.time?Qt.formatTime(new Date(adminPanel.stats.time),"hh:mm:ss"):"Сбор данных…");color:dim}
+                    LabelText {text:"Весь сервер   ·   API "+adminPanel.apiRelease+"   ·   "+(adminPanel.stats.time?Qt.formatTime(new Date(adminPanel.stats.time),"hh:mm:ss"):"Сбор данных…");color:win.dim}
                     GridLayout {
                         Layout.fillWidth:true;columns:2;rowSpacing:10;columnSpacing:10
                         Repeater {
@@ -311,7 +311,7 @@ Popup {
                                 Layout.fillWidth:true;Layout.preferredWidth:240;implicitHeight:82;radius:14;color:input;border.color:line
                                 ColumnLayout {
                                     anchors.fill:parent;anchors.margins:13;spacing:3
-                                    LabelText {text:modelData[0];color:dim;Layout.fillWidth:true}
+                                    LabelText {text:modelData[0];color:win.dim;Layout.fillWidth:true}
                                     LabelText {text:modelData[1];font.pixelSize:19;font.bold:true;Layout.fillWidth:true}
                                 }
                             }
@@ -320,7 +320,7 @@ Popup {
                     LabelText {text:"Температура";font.bold:true}
                     ListView {
                         Layout.fillHeight:true;Layout.fillWidth:true;clip:true;model:adminPanel.stats.sensors||[]
-                        LabelText {visible:!parent.count;text:"Нет доступных датчиков";color:dim}
+                        LabelText {visible:!parent.count;text:"Нет доступных датчиков";color:win.dim}
                         delegate:LabelText {width:ListView.view.width;height:26;text:(modelData.label||"Датчик")+"   ·   "+modelData.value.toFixed(1)+" °C";color:accent}
                     }
                 }
@@ -332,22 +332,22 @@ Popup {
                         RemoteCheck {id:allRooms;text:"Весь API";onClicked:adminPanel.queryLogs(false)}
                         RemoteButton {text:"Найти";onClicked:adminPanel.queryLogs(false)}
                     }
-                    LabelText {text:"Показано событий: "+adminPanel.logRows.length+"   ·   до 300 последних совпадений";color:dim}
+                    LabelText {text:"Показано событий: "+adminPanel.logRows.length+"   ·   до 300 последних совпадений";color:win.dim}
                     ListView {
                         Layout.fillHeight:true;Layout.fillWidth:true;clip:true;spacing:5;model:adminPanel.logRows
-                        LabelText {visible:!parent.count;anchors.centerIn:parent;text:"Нет событий по фильтру";color:dim}
+                        LabelText {visible:!parent.count;anchors.centerIn:parent;text:"Нет событий по фильтру";color:win.dim}
                         delegate:Rectangle {
                             width:ListView.view.width;height:61;radius:11;color:input
                             Column {
                                 x:12;y:8;width:parent.width-24;spacing:4
-                                LabelText {width:parent.width;font.pixelSize:12;color:modelData.Kind==="error"?negative:dim
+                                LabelText {width:parent.width;font.pixelSize:12;color:modelData.Kind==="error"?negative:win.dim
                                     text:Qt.formatDateTime(new Date(modelData.Time),"dd.MM.yyyy hh:mm:ss")+"   ·   "+modelData.Kind+"   ·   "+(adminPanel.rooms.find(s=>s.id===modelData.Room)?.name||modelData.Room||"API")}
                                 LabelText {width:parent.width;text:(modelData.Actor?"@"+modelData.Actor+"    ":"")+modelData.Action+"   ·   "+modelData.Result}
                             }
                         }
                     }
                     LabelText {text:"Ротация журналов всего API";font.bold:true}
-                    LabelText {text:"Каждые сутки или по размеру. При снижении лимитов старые архивы удаляются.";Layout.fillWidth:true;color:dim;wrapMode:Text.Wrap}
+                    LabelText {text:"Каждые сутки или по размеру. При снижении лимитов старые архивы удаляются.";Layout.fillWidth:true;color:win.dim;wrapMode:Text.Wrap}
                     GridLayout {
                         Layout.fillWidth:true;columns:4
                         LabelText {text:"Файл, 1–64 МБ"}
@@ -377,7 +377,7 @@ Popup {
                 adminPanel.action==="storage"?"Применить лимиты? Старые сообщения сверх глубины истории и просроченные вложения будут удалены сразу.":
                 adminPanel.action==="eraseFiles"?"Удалить выбранные вложения ("+adminPanel.marked.length+")? Текст сообщений останется.":
                 adminPanel.action==="clear"?"Удалить сообщения и вложения?":"Удалить сервер вместе с участниками, историей и файлами?";font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-            LabelText {visible:adminPanel.action==="remove";text:"Для подтверждения введите «"+(adminPanel.room?.name||"")+"»";Layout.fillWidth:true;wrapMode:Text.Wrap;color:dim}
+            LabelText {visible:adminPanel.action==="remove";text:"Для подтверждения введите «"+(adminPanel.room?.name||"")+"»";Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim}
             Field {id:confirmText;visible:["reset","remove"].includes(adminPanel.action);echoMode:adminPanel.action==="reset"?TextInput.Password:TextInput.Normal}
             RowLayout {
                 RemoteButton {text:"Отмена";onClicked:confirmAdmin.close()}

@@ -51,18 +51,18 @@ Popup {
             model:shareDialog.choices;cellWidth:Math.floor((width-8)/3);cellHeight:161
             boundsBehavior:Flickable.StopAtBounds
             ScrollBar.vertical:ScrollBar {}
-            LabelText {anchors.centerIn:parent;visible:!sourceGrid.count;text:"Нет доступных источников";color:dim}
+            LabelText {anchors.centerIn:parent;visible:!sourceGrid.count;text:"Нет доступных источников";color:win.dim}
             delegate:Rectangle {
                 id:card;required property var modelData
                 readonly property bool chosen:shareDialog.selectedSource===modelData.index
                 width:sourceGrid.cellWidth-8;height:sourceGrid.cellHeight-9;radius:13
                 color:chosen?Qt.alpha(accent,.13):hover.containsMouse?tint:input
-                border.color:chosen?accent:hover.containsMouse?dim:line;border.width:chosen?2:1
+                border.color:chosen?accent:hover.containsMouse?win.dim:line;border.width:chosen?2:1
                 Component.onCompleted:if(shareDialog.pictures[modelData.index]===undefined)hub.previewSource(modelData.index)
                 Rectangle {
                     anchors{top:parent.top;left:parent.left;right:parent.right;margins:7}
                     height:108;radius:8;color:"#131316"
-                    Image {id:shot;anchors.fill:parent;anchors.margins:2;fillMode:Image.PreserveAspectFit;cache:false;source:shareDialog.pictures[card.modelData.index]||""}
+                    Image {id:shot;anchors.fill:parent;anchors.margins:2;fillMode:Image.PreserveAspectFit;cache:false;source:visible?hub.imageUrl(shareDialog.pictures[card.modelData.index]||""):""}
                     LabelText {anchors.centerIn:parent;visible:shot.status!==Image.Ready;font.family:bootstrap.name;text:"\uf301";color:"#929198";font.pixelSize:24}
                     Rectangle {anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;visible:card.chosen;width:23;height:23;radius:12;color:accent
                         LabelText {anchors.centerIn:parent;font.family:bootstrap.name;text:"\uf26e";color:"white";font.pixelSize:17}}
@@ -79,12 +79,12 @@ Popup {
             Layout.fillWidth:true;spacing:12
             ColumnLayout {
                 Layout.fillWidth:true;spacing:5
-                LabelText {text:"Разрешение";color:dim;font.pixelSize:13}
+                LabelText {text:"Разрешение";color:win.dim;font.pixelSize:13}
                 Picker {id:quality;model:["1080p","1440p","720p","540p"];Layout.fillWidth:true}
             }
             ColumnLayout {
                 Layout.fillWidth:true;spacing:5
-                LabelText {text:"Частота кадров";color:dim;font.pixelSize:13}
+                LabelText {text:"Частота кадров";color:win.dim;font.pixelSize:13}
                 Picker {id:frames;model:["60 FPS","30 FPS","24 FPS","15 FPS"];Layout.fillWidth:true}
             }
         }

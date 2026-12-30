@@ -12,7 +12,7 @@ Popup {
         spacing:13
         LabelText {text:"Ограничения · @"+limitDialog.uid;font.pixelSize:20;font.bold:true;Layout.fillWidth:true}
         RowLayout {
-            LabelText {text:"Срок";color:dim}
+            LabelText {text:"Срок";color:win.dim}
             Picker {id:limitDuration;Layout.fillWidth:true;model:["5 минут","1 час","24 часа","7 дней","30 дней","Бессрочно"]}
         }
         Repeater {
@@ -25,7 +25,7 @@ Popup {
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.preferredWidth:226;spacing:2
                     LabelText {text:featureNames[index];font.bold:true}
-                    LabelText {text:restrictionText(until);font.pixelSize:13;color:until?negative:dim}
+                    LabelText {text:restrictionText(until);font.pixelSize:13;color:until?negative:win.dim}
                 }
                 Item {Layout.fillWidth:true}
                 RemoteButton {visible:!!until;text:"Снять";onClicked:hub.send({op:"limit",target:limitDialog.uid,feature:modelData,seconds:0})}

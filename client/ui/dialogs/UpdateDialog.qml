@@ -10,7 +10,7 @@ Popup {
     contentItem:ColumnLayout {
         spacing:16
         LabelText {text:"Remote  "+updates.version;font.pixelSize:21;font.bold:true}
-        LabelText {text:updates.status||"Проверка обновлений при запуске";Layout.fillWidth:true;wrapMode:Text.Wrap;color:dim}
+        LabelText {text:updates.status||"Проверка обновлений при запуске";Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim}
         LabelText {text:"Список изменений";font.weight:Font.DemiBold}
         Flickable {
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentHeight:changeLog.height
