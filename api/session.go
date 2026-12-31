@@ -15,6 +15,9 @@ import (
 )
 
 type peer struct {
+	public, call              []byte
+	voiceSession              string
+	keySent                   bool
 	sid                       string
 	expiry                    *time.Timer
 	drafts                    map[string]*stagedFile

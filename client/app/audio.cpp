@@ -1,5 +1,31 @@
 #include "bridge.h"
 #include "crashes.h"
+#include <QClipboard>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+
+QString Bridge::newCallCode(){
+    quint32 parts[4];
+    QRandomGenerator::system()->fillRange(parts);
+    return QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(parts),sizeof parts).toHex());
+}
+
+bool Bridge::useCallCode(QString code){
+    if(joined)return false;
+    code=code.trimmed().toLower();
+    if(!QRegularExpression("^[a-f0-9]{32}$").match(code).hasMatch())return false;
+    callCode=code;
+    return true;
+}
+
+void Bridge::copyCallCode(){
+    if(!joined||callCode.isEmpty())return;
+    auto clipboard=QGuiApplication::clipboard();
+    clipboard->setText(callCode);
+    QTimer::singleShot(60000,qApp,[clipboard,code=callCode]{
+        if(clipboard->text()==code)clipboard->clear();
+    });
+}
 
 void Bridge::configureKeys() {
     for(int i=0;i<3;i++){
@@ -109,14 +135,15 @@ void Bridge::deafen(bool muted) {
 }
 
 bool Bridge::join(bool on,bool mutedOutput) {
+    if(on&&callCode.isEmpty())return false;
     if(on)audio.deafen(mutedOutput);
     if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
-    if(on&&!rtc.start()){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
-    if(!on){cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+    if(on&&!rtc.start(roomId,user,callCode,mutedOutput)){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
+    if(!on){callCode.clear();cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
     Crashes::event(on?Crashes::Joined:Crashes::Left);
     joined=on;
     if(!on||mutedOutput)send({{"op","mute"},{"value",true}});
-    send({{"op","voice"},{"value",on},{"deaf",mutedOutput}});
+    if(!on)send({{"op","voice"},{"value",false}});
     return joined;
 }
 

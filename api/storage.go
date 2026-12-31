@@ -18,14 +18,16 @@ import (
 )
 
 type space struct {
-	calls    callStats
-	brand    branding
-	id, root string
-	db       state
-	mu       sync.Mutex
-	online   map[string]*peer
-	deleted  bool
-	sql      *sql.DB
+	voiceEpoch   string
+	voiceMembers map[string][]byte
+	calls        callStats
+	brand        branding
+	id, root     string
+	db           state
+	mu           sync.Mutex
+	online       map[string]*peer
+	deleted      bool
+	sql          *sql.DB
 }
 type catalog struct {
 	mediaAPI    *w.API

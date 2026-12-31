@@ -102,7 +102,13 @@ Rectangle {
                             LabelText {font.pixelSize:14;font.weight:Font.DemiBold;color:pingBadge.signalColor;text:ping<0?"— мс":ping>999?"999+ мс":ping+" мс"}
                         }
                     }
-                    Item {Layout.fillWidth:true}
+                    RemoteButton {
+                        Layout.fillWidth:true;implicitHeight:32;leftPadding:2;rightPadding:2
+                        text:win.callSecurity==="ready"?"E2EE":win.callSecurity==="denied"?"Ошибка":"Ключи…"
+                        ToolTip.visible:hovered
+                        ToolTip.text:win.callSecurity==="ready"?"Сквозное шифрование · Код звонка":"Проверяем ключи. Передача приостановлена."
+                        onClicked:encryptionDialog.open()
+                    }
                     ToolIcon {voiceControl:true;
                         visible:joined;glyph:"\uf5bf";hint:"Выйти из голосового";danger:true
                         implicitWidth:30;implicitHeight:pingBadge.implicitHeight;size:16

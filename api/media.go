@@ -26,7 +26,7 @@ func (p *peer) stopMedia() {
 	p.once = nil
 }
 func (p *peer) signalMedia(q request) {
-	if !p.voice || p.restricted("voice") || p.mediaAPI == nil || len(q.Session) > 64 || q.Session == "" {
+	if !p.voice || p.browser || p.voiceSession != q.Session || p.restricted("voice") || p.mediaAPI == nil || len(q.Session) > 64 || q.Session == "" {
 		return
 	}
 	if q.Type == "answer" {
@@ -68,7 +68,7 @@ func (p *peer) signalMedia(q request) {
 	p.media = session
 	p.mediaID = q.Session
 	p.space.demand()
-	session.Browser = p.browser
+
 	go session.Run(q.SDP)
 }
 
@@ -125,9 +125,13 @@ func (p *peer) available(key string) bool {
 	return src != nil && src != p && src.voice && (key[0] == 'V' && src.screen || key[0] == 'C' && src.camera)
 }
 func (s *space) demand() {
+	s.rotateMedia()
 	viewers := map[string]bool{}
 	for _, p := range s.online {
 		if !p.voice {
+			p.public = nil
+			p.call = nil
+			p.voiceSession = ""
 			p.stopMedia()
 		}
 	}
@@ -157,10 +161,10 @@ func (s *space) demand() {
 		}
 		maxMbps := s.videoConfig().Mbps
 		tracks := p.media.Sources
-		tracks['A'].Enable(!p.mute && !p.deaf, maxMbps)
-		tracks['S'].Enable(p.screen && p.sendScreen, maxMbps)
-		tracks['V'].Enable(p.screen && p.sendScreen, maxMbps)
-		tracks['C'].Enable(p.camera && p.sendCam, maxMbps)
+		tracks['A'].Enable(p.keySent && !p.mute && !p.deaf, maxMbps)
+		tracks['S'].Enable(p.keySent && p.screen && p.sendScreen, maxMbps)
+		tracks['V'].Enable(p.keySent && p.screen && p.sendScreen, maxMbps)
+		tracks['C'].Enable(p.keySent && p.camera && p.sendCam, maxMbps)
 		p.media.Subscribe(p.subscriptions())
 	}
 }

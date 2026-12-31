@@ -15,6 +15,7 @@ type packet struct {
 	payload []byte
 }
 type endpoint struct {
+	group      *Group
 	c          *Client
 	s          *Session
 	received   chan packet
@@ -29,7 +30,11 @@ func pair(t *testing.T, server *w.API, id string) *endpoint {
 	}
 	p := &endpoint{received: make(chan packet, 256), negotiated: make(chan bool, 8)}
 	state := make(chan string, 16)
-	p.c, e = NewClient(clientAPI, func(id string, b []byte) { p.received <- packet{id, bytes.Clone(b)} }, func(s string) { state <- s }, func(byte, bool, uint8) {})
+	p.group, e = NewGroup("room", id, make([]byte, 16))
+	if e != nil {
+		t.Fatal(e)
+	}
+	p.c, e = NewClient(p.group, clientAPI, func(id string, b []byte) { p.received <- packet{id, bytes.Clone(b)} }, func(s string) { state <- s }, func(byte, bool, uint8) {})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -91,13 +96,20 @@ func TestSFU(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b, other := pair(t, api, "alice"), pair(t, api, "bob"), pair(t, api, "other")
+	members := map[string][]byte{"alice": a.group.Announcement(), "bob": b.group.Announcement()}
+	epoch := strings.Repeat("a", 32)
+	ab, okA := a.group.Rotate(epoch, members)
+	ba, okB := b.group.Rotate(epoch, members)
+	if !okA || !okB || !a.group.Accept(epoch, "bob", ba["alice"]) || !b.group.Accept(epoch, "alice", ab["bob"]) {
+		t.Fatal("group")
+	}
 	for _, s := range a.s.Sources {
 		s.Enable(true, 20)
 	}
 	v := a.s.Sources
 	b.subscribe(t, v['A'], v['V'], v['S'], v['C'])
 	audio := []byte{0xf8, 0xff, 0xfe}
-	video := append([]byte{0, 0, 0, 1, 0x65}, bytes.Repeat([]byte{0x41}, 3400)...)
+	video := append([]byte{0, 0, 0, 1, 0x65}, bytes.Repeat([]byte{0x41}, 24000)...)
 	send := func() {
 		for _, kind := range []byte(Kinds) {
 			data := audio

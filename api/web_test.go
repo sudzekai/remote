@@ -74,10 +74,10 @@ func TestWebSession(t *testing.T) {
 		}
 	}
 	s.mu.Lock()
-	blocked := !s.online["user"].screen && !s.db.Users["other"].Banned
+	blocked := !s.online["user"].voice && !s.online["user"].screen && !s.db.Users["other"].Banned
 	s.mu.Unlock()
 	if !blocked {
-		t.Fatal("screen enabled")
+		t.Fatal("unprotected call or admin privileges")
 	}
 	call("DELETE", server.URL, 204)
 	call("PUT", server.URL, 401)

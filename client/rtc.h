@@ -16,13 +16,34 @@ class RtcTransport final : public QObject {
     QTimer timeout;
     QByteArray buffer;
     QString session;
-    bool online=false;
+    bool online=false,secured=false,deaf=false;
+    void updateSecurity(QString state){
+        secured=state=="ready";
+        if(security)security(state);
+    }
     void fail(){
         if(!child)return;
         stop();
         failed();
     }
     void control(QJsonObject msg,bool incoming){
+        auto op=msg["op"].toString();
+        if(!incoming&&msg.contains("secure")){
+            updateSecurity(msg["secure"].toString());
+            if(secured){feedback(false,true,0);feedback(true,true,0);}
+            return;
+        }
+        if(!incoming&&(op=="voice"||op=="boxes")){
+            msg["session"]=session;
+            if(op=="voice"){msg["deaf"]=deaf;msg["value"]=true;}
+            signalServer(msg.toVariantMap());
+            return;
+        }
+        if(incoming&&(op=="roster"||op=="envelope")){
+            if(op=="roster")updateSecurity("waiting");
+            write("K"+QJsonDocument(msg).toJson(QJsonDocument::Compact));
+            return;
+        }
         auto state=msg["state"].toString();
         if(state=="failed"){fail();return;}
         if(state=="connected"){online=true;timeout.stop();return;}
@@ -58,6 +79,7 @@ class RtcTransport final : public QObject {
 public:
     std::function<void(QVariantMap)> signalServer;
     std::function<void(const QByteArray&)> receive;
+    std::function<void(QString)> security;
     std::function<void()> failed;
     std::function<void(bool,bool,int)> feedback;
     std::function<void(bool)> congestion;
@@ -66,7 +88,7 @@ public:
         connect(&timeout,&QTimer::timeout,this,[this]{fail();});
     }
     ~RtcTransport() override {stop();}
-    bool start(){
+    bool start(QString room,QString user,QString code,bool muted){
         stop();
         const auto exe=QCoreApplication::applicationDirPath()+"/RemoteMedia.exe";
         if(!QFileInfo(exe).isFile())return false;
@@ -82,11 +104,15 @@ public:
             if(token==session&&e==QProcess::FailedToStart)fail();
         },Qt::QueuedConnection);
         timeout.start(20000);
+        deaf=muted;
+        updateSecurity("waiting");
         child->start(exe,QStringList{});
+        QJsonObject init{{"room",room},{"user",user},{"code",code}};
+        write("I"+QJsonDocument(init).toJson(QJsonDocument::Compact));
         return true;
     }
     void stop(){
-        timeout.stop();online=false;buffer.clear();if(congestion)congestion(false);
+        timeout.stop();online=false;secured=false;buffer.clear();if(congestion)congestion(false);
         if(!child)return;
         auto p=child;child=nullptr;
         p->disconnect(this);p->closeWriteChannel();
@@ -97,7 +123,7 @@ public:
         if(child&&msg["session"].toString()==session)control(msg,true);
     }
     void publish(const QByteArray &bytes){
-        if(!online||bytes.isEmpty())return;
+        if(!online||!secured||bytes.isEmpty())return;
         if(bytes[0]=='V'||bytes[0]=='C'){
             if(child->bytesToWrite()>256000)feedback(bytes[0]=='C',false,32);
             // Apply backpressure before encoding the next frame, never between

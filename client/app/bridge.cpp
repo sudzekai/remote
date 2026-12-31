@@ -56,6 +56,12 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
         a->setMaster(sound("master",100));
         a->setInputLevels(sound("gain",100),sound("gate",-70));
     }
+    rtc.security=[this](QString state){
+        emit callSecurity(state);
+        if(state=="denied")QTimer::singleShot(0,this,[this]{
+            if(joined)emit eventData({{"op","voiceDenied"},{"text","Не удалось проверить ключи звонка"}});
+        });
+    };
     rtc.signalServer=[this](QVariantMap data){if(joined)send(data);};
     rtc.receive=[this](const QByteArray &packet){receiveMedia(packet);};
     rtc.feedback=[this](bool cam,bool key,int loss){(cam?webcam:video).feedback(key,loss);};

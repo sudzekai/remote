@@ -125,7 +125,7 @@ func TestRestrictionsAndRemoval(t *testing.T) {
 			t.Fatal("camera scope")
 		}
 	}
-	command(guest, request{Op: "voice", Value: true})
+	command(guest, request{Op: "voice", Value: true, Public: make([]byte, 64), Call: make([]byte, 32), Session: "guest"})
 	command(guest, request{Op: "camera", Value: true})
 	command(guest, request{Op: "share", Value: true})
 	command(guest, request{Op: "chat", Text: "blocked"})
@@ -147,7 +147,7 @@ func TestRestrictionsAndRemoval(t *testing.T) {
 		t.Fatal("temporary")
 	}
 	s.db.Users["guest"].Limits["voice"] = time.Now().UnixMilli() - 1
-	command(guest, request{Op: "voice", Value: true})
+	command(guest, request{Op: "voice", Value: true, Public: make([]byte, 64), Call: make([]byte, 32), Session: "guest"})
 	if !guest.voice || guest.restricted("text") {
 		t.Fatal("expired")
 	}

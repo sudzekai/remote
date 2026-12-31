@@ -1,6 +1,6 @@
 const {chromium}=require('playwright')
 ;(async()=>{
-  const b=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true,args:['--allow-loopback-in-peer-connection','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']})
+  const b=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true})
   try{
     const errors=[]
     async function open(login){
@@ -8,7 +8,6 @@ const {chromium}=require('playwright')
       const p=await c.newPage()
       p.setDefaultTimeout(15000)
       p.on('pageerror',e=>errors.push(e.message))
-      await p.addInitScript(()=>{window.connections=[];window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...a){super(...a);window.connections.push(this)}}})
       await p.goto(process.argv[2])
       await p.fill('[name=login]',login)
       await p.fill('[name=password]','previous')
@@ -20,12 +19,6 @@ const {chromium}=require('playwright')
     }
     const p=await open('user'),q=await open(process.argv[3])
     const c=p.context()
-    for(const page of [p,q]){
-      await page.click('#join')
-      await page.waitForFunction(()=>window.connections.at(-1)?.connectionState==='connected')
-    }
-    await p.click('#mic')
-    await p.click('#deaf')
     await p.fill('#draft','draft test')
     await p.setInputFiles('#file',{name:'draft.txt',mimeType:'text/plain',buffer:Buffer.from('test')})
     await p.waitForSelector('#transfer :visible')
@@ -39,11 +32,7 @@ const {chromium}=require('playwright')
     await q.waitForSelector('#feed :text("missed message")')
     await c.setOffline(false)
     await p.waitForSelector('#feed :text("missed message")')
-    await p.waitForFunction(()=>window.connections.length>1&&window.connections.at(-1)?.connectionState==='connected')
     if(!before || !await refresh() || before===await refresh())throw Error('rotation')
-    if(await p.getAttribute('#deaf','aria-pressed')!=='true')throw Error('headset')
-    await p.click('#deaf')
-    if(await p.getAttribute('#mic','aria-pressed')!=='true')throw Error('mic')
     if(await p.inputValue('#draft')!=='draft test')throw Error('draft lost')
     await p.click('#send')
     await q.waitForSelector('#feed :text("draft test")')

@@ -60,6 +60,9 @@ func (p *peer) handle(b []byte) {
 	case "typing":
 		p.relayTyping(q.Value)
 		return
+	case "boxes":
+		p.relayKeys(q)
+		return
 	case "rtc":
 		p.signalMedia(q)
 		return
