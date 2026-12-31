@@ -85,7 +85,10 @@ class Bridge : public QObject {
     Tray &tray;
     QString pendingKey,currentKey,loginAddress,loginTls,loginName;
     QTimer retry,renew;
-    QString roomId,refreshToken,callCode;
+    QString roomId,refreshToken;
+    QHash<QString,QByteArray> pendingDevices;
+    QByteArray signingSeed();
+    bool checkDevices(const QJsonObject &members);
     int attempts=0;
     bool restoring=false,signingOut=false;
     void releaseConnection();
@@ -203,9 +206,6 @@ public:
     Q_INVOKABLE QString inputId(int index);
     Q_INVOKABLE bool isKrisp(int index);
     Q_INVOKABLE void deafen(bool muted);
-    Q_INVOKABLE QString newCallCode();
-    Q_INVOKABLE bool useCallCode(QString code);
-    Q_INVOKABLE void copyCallCode();
     Q_INVOKABLE bool join(bool on,bool mutedOutput);
     Q_INVOKABLE bool mic(bool on,QString device,bool rn);
     Q_INVOKABLE bool share(int source,int height,int fps,bool sound);

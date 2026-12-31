@@ -2,17 +2,30 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"remote/internal/rtc"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
+func signedVoice(t *testing.T, s *space, id string) []byte {
+	s.mu.Lock()
+	sid := s.online[id].sid
+	s.mu.Unlock()
+	tag, _ := hex.DecodeString(sid)
+	g, e := rtc.NewGroup(s.id, id, make([]byte, 32), tag)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return g.Announcement()
+}
 func TestRoom(t *testing.T) {
 	s := testSpace(t)
 	h := testCatalog(s)
@@ -77,7 +90,7 @@ func TestRoom(t *testing.T) {
 	defer dup.Close()
 	expect(dup, "error")
 	fmt.Fprintln(b, `{"op":"rename","name":"Invalid"}`)
-	b.Write(wire(M{"op": "voice", "value": true, "public": make([]byte, 64), "call": make([]byte, 32), "session": "guest"}))
+	b.Write(wire(M{"op": "voice", "value": true, "public": signedVoice(t, s, "guest"), "session": "guest"}))
 	voiceState := expect(b, "people")
 	if len(voiceState["list"].([]any)) != 2 || len(voiceState["offlineMembers"].([]any)) != 0 || voiceState["list"].([]any)[0].(map[string]any)["voice"] != true {
 		t.Fatal("voice membership")
@@ -85,7 +98,7 @@ func TestRoom(t *testing.T) {
 	if voiceState["name"] != "Room" {
 		t.Fatal("role bypass")
 	}
-	a.Write(wire(M{"op": "voice", "value": true, "public": make([]byte, 64), "call": make([]byte, 32), "session": "owner"}))
+	a.Write(wire(M{"op": "voice", "value": true, "public": signedVoice(t, s, *admin), "session": "owner"}))
 	fmt.Fprintln(a, `{"op":"share","value":true}`)
 	expect(b, "people")
 	expect(b, "people")
@@ -133,7 +146,7 @@ func TestVersionGate(t *testing.T) {
 	if !compatible(base+".99") || !compatible(release) {
 		t.Fatal("patch mismatch")
 	}
-	for _, bad := range []string{"", "2.10.0", "2.10.1", "2.10.2", "2.11.0", "999999.0.0", strings.Split(release, ".")[0] + ".999999.0", base, base + ".01", release + "-dev"} {
+	for _, bad := range []string{"", "2.10.0", "2.10.1", "2.10.2", "2.11.0", "2.12.0", "999999.0.0", strings.Split(release, ".")[0] + ".999999.0", base, base + ".01", release + "-dev"} {
 		r := httptest.NewRequest("GET", "/room", nil)
 		r.Header.Set("Upgrade", "remote-v1")
 		r.Header.Set("X-Remote-Version", bad)

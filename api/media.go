@@ -130,7 +130,6 @@ func (s *space) demand() {
 	for _, p := range s.online {
 		if !p.voice {
 			p.public = nil
-			p.call = nil
 			p.voiceSession = ""
 			p.stopMedia()
 		}

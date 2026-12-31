@@ -35,12 +35,19 @@ func establish(t testing.TB, epoch string, groups ...*Group) {
 		}
 	}
 }
+func endpointGroup(t testing.TB, id string) *Group {
+	seed := make([]byte, 32)
+	rand.Read(seed)
+	tag := make([]byte, 16)
+	rand.Read(tag)
+	g, e := NewGroup("room", id, seed, tag)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return g
+}
 func TestEncryptedMedia(t *testing.T) {
-	code := make([]byte, 16)
-	rand.Read(code)
-	a, _ := NewGroup("room", "alice", code)
-	b, _ := NewGroup("room", "bob", code)
-	c, _ := NewGroup("room", "carol", code)
+	a, b, c := endpointGroup(t, "alice"), endpointGroup(t, "bob"), endpointGroup(t, "carol")
 	if a.seal('A', []byte{1}) != nil {
 		t.Fatal("unkeyed")
 	}
@@ -74,15 +81,18 @@ func TestEncryptedMedia(t *testing.T) {
 	if !bytes.Equal(c.open("Valice", old), frame) {
 		t.Fatal("prior key missing")
 	}
-	fake, _ := NewGroup("room", "bob", make([]byte, 16))
+	fake := endpointGroup(t, "bob")
+	fake.announcement[10] ^= 1
+	if ValidJoin("room", "other", b.Announcement()) || ValidJoin("else", "bob", b.Announcement()) {
+		t.Fatal("identity context")
+	}
 	if _, ok := a.Rotate(strings.Repeat("c", 32), map[string][]byte{"alice": a.Announcement(), "bob": fake.Announcement()}); ok || a.Ready() || a.seal('A', frame) != nil {
-		t.Fatal("bad invitation")
+		t.Fatal("bad signature")
 	}
 }
 
 func BenchmarkEncryptedMedia(b *testing.B) {
-	a, _ := NewGroup("room", "alice", make([]byte, 16))
-	c, _ := NewGroup("room", "bob", make([]byte, 16))
+	a, c := endpointGroup(b, "alice"), endpointGroup(b, "bob")
 	establish(b, strings.Repeat("d", 32), a, c)
 	for name, n := range map[string]int{"opus": 160, "screen": 65536} {
 		b.Run(name, func(b *testing.B) {

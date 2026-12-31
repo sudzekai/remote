@@ -5,8 +5,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/hkdf"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,20 +16,21 @@ import (
 	"sync"
 )
 
-// Group lives in RemoteMedia only. Code is a random 128-bit invitation
-// exchanged outside Remote. Each participant contributes a fresh sender key
-// for every membership change. Signalling carries only proofs and envelopes.
+// Group is local to RemoteMedia. The device signs a fresh X25519 public key
+// for each join. The 16-byte public session tag is not a bearer credential.
+const AnnouncementSize = 32 + ed25519.PublicKeySize + 16 + ed25519.SignatureSize
+
 type Group struct {
-	mu         sync.Mutex
-	self, room string
-	code       []byte
-	secret     *ecdh.PrivateKey
-	Epoch      string
-	retired    map[string]bool
-	context    []byte
-	wrap       map[string]cipher.AEAD
-	outgoing   *streamKey
-	incoming   map[string]*streamKey
+	mu           sync.Mutex
+	self, room   string
+	announcement []byte
+	secret       *ecdh.PrivateKey
+	Epoch        string
+	retired      map[string]bool
+	context      []byte
+	wrap         map[string]cipher.AEAD
+	outgoing     *streamKey
+	incoming     map[string]*streamKey
 }
 
 type streamKey struct {
@@ -37,30 +38,32 @@ type streamKey struct {
 	counter [256]uint64
 }
 
-func NewGroup(room, self string, code []byte) (*Group, error) {
-	if len(code) != 16 || self == "" || room == "" {
-		return nil, errors.New("invalid call")
+func signedJoin(room, id string, body []byte) []byte {
+	data, _ := json.Marshal([]any{"Remote/2/join", room, id, body})
+	return data
+}
+
+func ValidJoin(room, id string, pub []byte) bool {
+	return len(pub) == AnnouncementSize && ed25519.Verify(pub[32:64], signedJoin(room, id, pub[:80]), pub[80:])
+}
+
+func NewGroup(room, self string, seed, tag []byte) (*Group, error) {
+	if len(seed) != ed25519.SeedSize || len(tag) != 16 || room == "" || self == "" {
+		return nil, errors.New("invalid call identity")
 	}
 	sk, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	return &Group{room: room, self: self, code: bytes.Clone(code), secret: sk, retired: map[string]bool{}}, nil
+	signing := ed25519.NewKeyFromSeed(seed)
+	defer clear(signing)
+	body := append(sk.PublicKey().Bytes(), signing.Public().(ed25519.PublicKey)...)
+	body = append(body, tag...)
+	pub := append(body, ed25519.Sign(signing, signedJoin(room, self, body))...)
+	return &Group{room: room, self: self, secret: sk, announcement: pub, retired: map[string]bool{}}, nil
 }
 
-func (g *Group) proof(id string, public []byte) []byte {
-	mac := hmac.New(sha256.New, g.code)
-	mac.Write([]byte("Remote/1/identity\x00" + g.room + "\x00" + id + "\x00"))
-	mac.Write(public)
-	return mac.Sum(nil)
-}
-func (g *Group) CallID() []byte {
-	return g.proof("", nil)
-}
-func (g *Group) Announcement() []byte {
-	pub := g.secret.PublicKey().Bytes()
-	return append(pub, g.proof(g.self, pub)...)
-}
+func (g *Group) Announcement() []byte { return bytes.Clone(g.announcement) }
 
 func newStreamKey(key []byte) *streamKey {
 	block, err := aes.NewCipher(key)
@@ -86,7 +89,7 @@ func (g *Group) Rotate(epoch string, members map[string][]byte) (map[string][]by
 	g.retired[epoch] = true
 	g.Epoch = epoch
 	// encoding/json sorts map keys, so every endpoint binds the same roster.
-	transcript, _ := json.Marshal([]any{"Remote/1", g.room, epoch, members})
+	transcript, _ := json.Marshal([]any{"Remote/2", g.room, epoch, members})
 	digest := sha256.Sum256(transcript)
 	g.context = digest[:]
 	key := make([]byte, 32)
@@ -97,7 +100,7 @@ func (g *Group) Rotate(epoch string, members map[string][]byte) (map[string][]by
 		if id == g.self {
 			continue
 		}
-		if len(pub) != 64 || !hmac.Equal(pub[32:], g.proof(id, pub[:32])) {
+		if !ValidJoin(g.room, id, pub) {
 			return nil, false
 		}
 		pk, err := ecdh.X25519().NewPublicKey(pub[:32])
@@ -108,7 +111,7 @@ func (g *Group) Rotate(epoch string, members map[string][]byte) (map[string][]by
 		if err != nil {
 			return nil, false
 		}
-		k, err := hkdf.Key(sha256.New, shared, g.code, "Remote/1/wrap\x00"+string(g.context), 32)
+		k, err := hkdf.Key(sha256.New, shared, g.context, "Remote/2/wrap\x00"+string(g.context), 32)
 		clear(shared)
 		if err != nil {
 			return nil, false

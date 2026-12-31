@@ -88,7 +88,7 @@ public:
         connect(&timeout,&QTimer::timeout,this,[this]{fail();});
     }
     ~RtcTransport() override {stop();}
-    bool start(QString room,QString user,QString code,bool muted){
+    bool start(QString room,QString user,const QByteArray &seed,const QByteArray &tag,bool muted){
         stop();
         const auto exe=QCoreApplication::applicationDirPath()+"/RemoteMedia.exe";
         if(!QFileInfo(exe).isFile())return false;
@@ -107,7 +107,7 @@ public:
         deaf=muted;
         updateSecurity("waiting");
         child->start(exe,QStringList{});
-        QJsonObject init{{"room",room},{"user",user},{"code",code}};
+        QJsonObject init{{"room",room},{"user",user},{"seed",QString::fromLatin1(seed.toBase64())},{"tag",QString::fromLatin1(tag.toBase64())}};
         write("I"+QJsonDocument(init).toJson(QJsonDocument::Compact));
         return true;
     }
@@ -119,8 +119,9 @@ public:
         if(!p->waitForFinished(450)){p->kill();p->waitForFinished(500);}
         p->deleteLater();
     }
+    bool matches(const QJsonObject &msg)const{return child&&msg["session"].toString()==session;}
     void fromServer(QJsonObject msg){
-        if(child&&msg["session"].toString()==session)control(msg,true);
+        if(matches(msg))control(msg,true);
     }
     void publish(const QByteArray &bytes){
         if(!online||!secured||bytes.isEmpty())return;

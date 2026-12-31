@@ -1,30 +1,35 @@
 #include "bridge.h"
 #include "crashes.h"
-#include <QClipboard>
 #include <QRandomGenerator>
-#include <QRegularExpression>
 
-QString Bridge::newCallCode(){
-    quint32 parts[4];
+QByteArray Bridge::signingSeed(){
+    const auto name="mediaIdentity/"+currentKey;
+    auto saved=protect(accounts.value(name).toByteArray(),name,false);
+    if(saved.size()==32)return saved;
+    quint32 parts[8];
     QRandomGenerator::system()->fillRange(parts);
-    return QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(parts),sizeof parts).toHex());
+    QByteArray seed(reinterpret_cast<const char*>(parts),sizeof parts);
+    SecureZeroMemory(parts,sizeof parts);
+    auto sealed=protect(seed,name,true);
+    if(sealed.isEmpty())return {};
+    accounts.setValue(name,sealed);
+    accounts.sync();
+    if(accounts.status()!=QSettings::NoError)return {};
+    return seed;
 }
 
-bool Bridge::useCallCode(QString code){
-    if(joined)return false;
-    code=code.trimmed().toLower();
-    if(!QRegularExpression("^[a-f0-9]{32}$").match(code).hasMatch())return false;
-    callCode=code;
+bool Bridge::checkDevices(const QJsonObject &members){
+    pendingDevices.clear();
+    for(auto it=members.begin();it!=members.end();++it){
+        const auto data=QByteArray::fromBase64(it.value().toString().toLatin1());
+        if(data.size()!=144)return false;
+        const auto prefix="mediaPeers/"+currentKey+"/"+QString::fromLatin1(it.key().toUtf8().toHex());
+        const auto key=prefix+"/"+QString::fromLatin1(data.mid(64,16).toHex());
+        const auto identity=data.mid(32,32);
+        if(accounts.contains(key)&&accounts.value(key).toByteArray()!=identity)return false;
+        pendingDevices.insert(key,identity);
+    }
     return true;
-}
-
-void Bridge::copyCallCode(){
-    if(!joined||callCode.isEmpty())return;
-    auto clipboard=QGuiApplication::clipboard();
-    clipboard->setText(callCode);
-    QTimer::singleShot(60000,qApp,[clipboard,code=callCode]{
-        if(clipboard->text()==code)clipboard->clear();
-    });
 }
 
 void Bridge::configureKeys() {
@@ -135,11 +140,13 @@ void Bridge::deafen(bool muted) {
 }
 
 bool Bridge::join(bool on,bool mutedOutput) {
-    if(on&&callCode.isEmpty())return false;
+    auto seed=on?signingSeed():QByteArray();
+    if(on&&seed.size()!=32){emit note("Не удалось защитить ключ звонков в Windows");return false;}
     if(on)audio.deafen(mutedOutput);
     if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
-    if(on&&!rtc.start(roomId,user,callCode,mutedOutput)){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
-    if(!on){callCode.clear();cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
+    if(on&&!rtc.start(roomId,user,seed,QByteArray::fromHex(accessToken.section('~',2,2).toLatin1()),mutedOutput)){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
+    seed.fill(0);
+    if(!on){pendingDevices.clear();cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
     Crashes::event(on?Crashes::Joined:Crashes::Left);
     joined=on;
     if(!on||mutedOutput)send({{"op","mute"},{"value",true}});

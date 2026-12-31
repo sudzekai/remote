@@ -5,7 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/hex"
+
 	"encoding/json"
 	w "github.com/pion/webrtc/v4"
 	"io"
@@ -66,21 +66,20 @@ func main() {
 		return
 	}
 	init := make([]byte, size)
-	var config struct{ Room, User, Code string }
+	var config struct {
+		Room, User string
+		Seed, Tag  []byte
+	}
 	if _, err := io.ReadFull(in, init); err != nil || init[0] != 'I' || json.Unmarshal(init[1:], &config) != nil {
 		return
 	}
-	code, err := hex.DecodeString(config.Code)
-	if err != nil {
-		return
-	}
-	group, err := rtc.NewGroup(config.Room, config.User, code)
+	group, err := rtc.NewGroup(config.Room, config.User, config.Seed, config.Tag)
+	clear(config.Seed)
 	clear(init)
-	clear(code)
 	if err != nil {
 		return
 	}
-	control(map[string]any{"op": "voice", "public": group.Announcement(), "call": group.CallID()})
+	control(map[string]any{"op": "voice", "public": group.Announcement()})
 	api, err := rtc.API(nil, "", false)
 	if err != nil {
 		os.Exit(1)

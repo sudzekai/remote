@@ -40,6 +40,11 @@ void Bridge::read() {
         if(op=="serverInfo"){closeRoom("");emit eventData(obj.toVariantMap());return;}
         if(op=="welcome")acceptSession(obj);
         if(op=="pong"&&pingTime.isValid()){emit latency(int(pingTime.elapsed()));pingTime.invalidate();}
+        if(op=="roster"&&rtc.matches(obj)&&!checkDevices(obj["members"].toObject())){
+            join(false,false);
+            emit eventData({{"op","voiceDenied"},{"text","Ключ известной сессии изменился. Звонок остановлен."}});
+            continue;
+        }
         if(op=="rtc"||op=="roster"||op=="envelope"){rtc.fromServer(obj);continue;}
         if(op=="demand"){
             video.audience(obj["screen"].toBool());webcam.audience(obj["camera"].toBool());continue;
@@ -61,7 +66,7 @@ void Bridge::releaseConnection(){
 void Bridge::closeRoom(QString why) {
     releaseConnection();
     posters.clear();cacheScope.clear();pendingKey.clear();resetTransfers();
-    currentKey.clear();roomId.clear();callCode.clear();refreshToken.clear();user.clear();
+    currentKey.clear();roomId.clear();pendingDevices.clear();refreshToken.clear();user.clear();
     attempts=0;restoring=false;signingOut=false;
     emit offline(why);
 }

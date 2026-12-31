@@ -52,11 +52,12 @@ static bool reconnectTest(Bridge &bridge,int port){
     QObject::connect(&peer,&Bridge::callSecurity,&scope,[&](QString status){if(status=="ready")++b;});
     peer.login(address,{},{{"op","login"},{"login","remote_owner"},{"password","previous"}},false);
     if(!wait([&]{return logged;})){qWarning()<<"peer login";return false;}
-    auto code=bridge.newCallCode();
-    if(!bridge.useCallCode(code)||!bridge.join(true,true)||!wait([&]{return a==1;})){qWarning()<<"first voice";return false;}
-    if(!peer.useCallCode(code)||!peer.join(true,true)||!wait([&]{return a==2&&b==1;})){qWarning()<<"second voice"<<a<<b;return false;}
+    if(!bridge.join(true,true)||!wait([&]{return a==1;})){qWarning()<<"first voice";return false;}
+    if(!peer.join(true,true)||!wait([&]{return a==2&&b==1;})){qWarning()<<"second voice"<<a<<b;return false;}
     peer.join(false,false);
     if(!wait([&]{return a==3;})){qWarning()<<"leave";return false;}
+    if(!peer.join(true,true)||!wait([&]{return a==4&&b==2;})){qWarning()<<"rejoin";return false;}
+    peer.join(false,false);
     bridge.join(false,false);
     peer.logout();
     offline=false;
@@ -169,10 +170,9 @@ int main(int argc, char **argv) {
     check("hub.reconnecting(1,1); !joined && resumeState.cameras.bob && resumeState.focused==='bob'");
     check("joined=true; restoreView(resumeState); voiceSpace && focused==='bob' && showCamera.bob && feeds.includes('Vbob')");
     check("joined=false; resumeState=null; reconnectDialog.close(); !voiceSpace");
-    check("people=[{id:'bob',name:'Bob',voice:true}]; toggleJoin(); encryptionDialog.visible && !joined");
-    check("codeInput.text=hub.newCallCode(); codeInput.text.length===32 && enterCall.enabled");
+    check("joined=true; hub.callSecurity('ready'); callSecurity==='ready'");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("encrypted.png");
-    check("encryptionDialog.close(); !joined && !hub.useCallCode('bad')");
+    check("joined=false; callSecurity==='waiting'");
     check("sessionsDialog.open(); sessionsDialog.visible");
     check("hub.eventData({op:'sessions',items:[{id:'sample1',browser:false,current:true,used:1,expires:2},{id:'sample2',browser:true,current:false,used:2,expires:3}]}); sessionRows.length===2");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("sessions.png");

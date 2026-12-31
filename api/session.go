@@ -15,7 +15,7 @@ import (
 )
 
 type peer struct {
-	public, call              []byte
+	public                    []byte
 	voiceSession              string
 	keySent                   bool
 	sid                       string

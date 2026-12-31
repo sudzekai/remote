@@ -30,10 +30,7 @@ func pair(t *testing.T, server *w.API, id string) *endpoint {
 	}
 	p := &endpoint{received: make(chan packet, 256), negotiated: make(chan bool, 8)}
 	state := make(chan string, 16)
-	p.group, e = NewGroup("room", id, make([]byte, 16))
-	if e != nil {
-		t.Fatal(e)
-	}
+	p.group = endpointGroup(t, id)
 	p.c, e = NewClient(p.group, clientAPI, func(id string, b []byte) { p.received <- packet{id, bytes.Clone(b)} }, func(s string) { state <- s }, func(byte, bool, uint8) {})
 	if e != nil {
 		t.Fatal(e)

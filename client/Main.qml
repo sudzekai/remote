@@ -59,19 +59,7 @@ ApplicationWindow {
     property bool deaf:false
     property bool micMuted:!!hub.sound("micMuted",0)
     property string callSecurity:"waiting"
-    function toggleJoin(showRoom=false){
-        if(!joined){
-            if(voicePeople.length){
-                encryptionDialog.showRoom=showRoom
-                encryptionDialog.open()
-                return
-            }
-            if(!hub.useCallCode(hub.newCallCode()))return
-        }
-        applyJoin()
-        if(joined)notice="Звонок защищён. Нажмите E2EE, чтобы поделиться кодом."
-    }
-    function applyJoin(){
+    function toggleJoin(){
         notice=""
         if(joined){setVideoFull(false);micOn=false;presenting=false}
         const mutedOutput=!joined&&!!hub.sound("headphonesMuted",0)
@@ -134,7 +122,7 @@ ApplicationWindow {
     property var showCamera:({})
     readonly property string firstScreen:feeds.find(k=>k[0]==="V")||""
     function openVoice(){
-        if(!joined)toggleJoin(true)
+        if(!joined)toggleJoin()
         if(joined){voiceSpace=true;composer.focus=false}
     }
     function backToChat(){setVideoFull(false);focused="";expanded=false;voiceSpace=false}
@@ -182,7 +170,7 @@ ApplicationWindow {
             shots=remaining;feeds=keys;showCamera={};watchDelay.restart()
         }
     }
-    onJoinedChanged:{if(!joined){callSecurity="waiting";encryptionDialog.close();speakers=[];backToChat()}syncFeeds()}
+    onJoinedChanged:{if(!joined){callSecurity="waiting";speakers=[];backToChat()}syncFeeds()}
     onPeopleChanged:syncFeeds()
     function enlarge(key){
         if(videoFull){setVideoFull(false);return}
@@ -560,7 +548,6 @@ ApplicationWindow {
         function onCameraEnded(){cameraOn=false}
         function onCallSecurity(state){callSecurity=state}
         function onReconnecting(attempt,delay){
-            encryptionDialog.close()
             if(!resumeState){
                 resumeState={joined:joined,mic:micOn,deaf:deaf,view:voiceSpace,focused:focused,
                              feed:focusFeed,full:videoFull,cameras:showCamera}
@@ -573,7 +560,6 @@ ApplicationWindow {
             reconnectDialog.open()
         }
         function onOffline(why){
-            encryptionDialog.close()
             reconnectDialog.close();sessionsDialog.close();sessionRows=[];resumeState=null;accountRevision++
             toast.hide();replying="";jumped="";followEnd.stop()
             typists=[];composer.stopTyping();joined=false;deaf=false;micOn=false;presenting=false;notice="";shareDialog.close();camDialog.close();cameraOn=false
@@ -710,47 +696,6 @@ ApplicationWindow {
     MediaViewer { id: viewer }
     AdminPanel { id: adminPanel }
     SettingsDialog { id: soundDialog }
-    Popup {
-        id:encryptionDialog
-        property bool showRoom:false
-        modal:true;focus:true;anchors.centerIn:Overlay.overlay;width:460;padding:22
-        onOpened:if(!joined)codeInput.forceActiveFocus()
-        onClosed:{codeInput.clear();showRoom=false}
-        background:Rectangle {radius:16;color:win.surface;border.color:win.line}
-        contentItem:ColumnLayout {
-            spacing:14
-            LabelText {text:"Сквозное шифрование";font.bold:true;font.pixelSize:21}
-            LabelText {
-                Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim
-                text:joined?"Передайте код участникам через другой защищённый канал. Не отправляйте его в чат Remote.":"Вставьте код звонка из 32 символов. Попросите участника нажать E2EE и передать код через другой защищённый канал."
-            }
-            Field {
-                id:codeInput;visible:!joined;placeholderText:"Код звонка";echoMode:TextInput.Password
-                inputMethodHints:Qt.ImhSensitiveData|Qt.ImhNoPredictiveText
-                onAccepted:if(enterCall.enabled)enterCall.clicked()
-            }
-            RowLayout {
-                Layout.fillWidth:true
-                RemoteButton {text:joined?"Закрыть":"Отмена";onClicked:encryptionDialog.close()}
-                Item {Layout.fillWidth:true}
-                RemoteButton {
-                    id:enterCall;main:true;highContrast:true
-                    text:joined?"Скопировать код":"Подключиться"
-                    enabled:joined||/^[a-fA-F0-9]{32}$/.test(codeInput.text.trim())
-                    onClicked:{
-                        if(joined){
-                            hub.copyCallCode()
-                            notice="Код скопирован на 60 секунд"
-                        }else if(!voiceLocked&&hub.useCallCode(codeInput.text)){
-                            applyJoin()
-                            if(joined&&encryptionDialog.showRoom)openVoice()
-                        }
-                        encryptionDialog.close()
-                    }
-                }
-            }
-        }
-    }
     Popup {
         id:reconnectDialog;modal:true;focus:true;closePolicy:Popup.NoAutoClose
         anchors.centerIn:Overlay.overlay;width:420;padding:24

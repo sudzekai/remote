@@ -102,12 +102,14 @@ Rectangle {
                             LabelText {font.pixelSize:14;font.weight:Font.DemiBold;color:pingBadge.signalColor;text:ping<0?"— мс":ping>999?"999+ мс":ping+" мс"}
                         }
                     }
-                    RemoteButton {
-                        Layout.fillWidth:true;implicitHeight:32;leftPadding:2;rightPadding:2
+                    LabelText {
+                        Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter
+                        font.bold:true;font.pixelSize:12
                         text:win.callSecurity==="ready"?"E2EE":win.callSecurity==="denied"?"Ошибка":"Ключи…"
-                        ToolTip.visible:hovered
-                        ToolTip.text:win.callSecurity==="ready"?"Сквозное шифрование · Код звонка":"Проверяем ключи. Передача приостановлена."
-                        onClicked:encryptionDialog.open()
+                        color:win.callSecurity==="ready"?positive:win.dim
+                        HoverHandler {id:securityHint}
+                        ToolTip.visible:securityHint.hovered
+                        ToolTip.text:win.callSecurity==="ready"?"Сквозное шифрование включено":"Автоматический обмен ключами"
                     }
                     ToolIcon {voiceControl:true;
                         visible:joined;glyph:"\uf5bf";hint:"Выйти из голосового";danger:true

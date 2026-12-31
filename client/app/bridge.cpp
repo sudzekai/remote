@@ -57,6 +57,12 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
         a->setInputLevels(sound("gain",100),sound("gate",-70));
     }
     rtc.security=[this](QString state){
+        if(state=="ready"){
+            for(auto it=pendingDevices.cbegin();it!=pendingDevices.cend();++it)
+                accounts.setValue(it.key(),it.value());
+            accounts.sync();
+            pendingDevices.clear();
+        }
         emit callSecurity(state);
         if(state=="denied")QTimer::singleShot(0,this,[this]{
             if(joined)emit eventData({{"op","voiceDenied"},{"text","Не удалось проверить ключи звонка"}});

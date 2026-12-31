@@ -4,7 +4,7 @@ import "encoding/json"
 
 type M = map[string]any
 type request struct {
-	Public, Call        []byte
+	Public              []byte
 	Epoch               string
 	Boxes               map[string][]byte
 	Automatic           bool

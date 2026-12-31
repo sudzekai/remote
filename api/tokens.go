@@ -14,6 +14,7 @@ const refreshAge = 30 * 24 * time.Hour
 const invalidSession = "Сессия истекла или отозвана. Войдите снова."
 
 type grant struct {
+	MediaIdentity                 string `json:",omitempty"`
 	Access, Refresh, Previous     string
 	Created, Used, Until, Expires int64
 	Browser                       bool
