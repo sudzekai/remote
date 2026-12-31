@@ -15,6 +15,8 @@ import (
 )
 
 type peer struct {
+	sid                       string
+	expiry                    *time.Timer
 	drafts                    map[string]*stagedFile
 	transfers                 int
 	live, once                map[string]bool
@@ -91,10 +93,16 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var verified string
-	if msg := s.auth(q, &verified); msg != "" {
-		fail(msg)
+	if q.Op != "resume" {
+		if msg := s.auth(q, &verified); msg != "" {
+			fail(msg)
+			return
+		}
+	} else if !valid.MatchString(q.Login) || (q.Access == "" && q.Refresh == "") {
+		fail(invalidSession)
 		return
 	}
+	q.Password = ""
 	h.joinRoom(c, scan, s, q, verified, false)
 }
 
@@ -104,7 +112,9 @@ type roomReader interface {
 }
 
 func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, verified string, browser bool) {
-	fail := func(t string) { c.Write(wire(M{"op": "error", "text": t})) }
+	fail := func(t string) {
+		c.Write(wire(M{"op": "error", "text": t, "expired": t == invalidSession || t == "Доступ закрыт"}))
+	}
 	p := &peer{browser: browser, space: s, mediaAPI: h.mediaAPI, Conn: c, out: make(chan []byte, 64), id: q.Login}
 	s.mu.Lock()
 	if s.deleted || s.db.Users[p.id].Banned || verified != "" && verified != s.db.Users[p.id].Hash {
@@ -112,6 +122,36 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 		fail("Доступ закрыт")
 		return
 	}
+	var pair tokenPair
+
+	var ok bool
+	if q.Op == "resume" {
+		g, valid := s.access(p.id, q.Access, browser)
+		id := tokenID(q.Access)
+		if !valid {
+			id = tokenID(q.Refresh)
+		}
+		if old := s.online[p.id]; q.Automatic && old != nil && old.sid != id && (valid || !browser && q.Refresh != "" && s.db.Users[p.id].Grants[id].Refresh == digestToken(q.Refresh)) {
+			s.mu.Unlock()
+			fail("Аккаунт открыт на другом устройстве")
+			return
+		}
+		if valid {
+			pair = tokenPair{Access: q.Access, Lifetime: (g.Until - time.Now().UnixMilli()) / 1000}
+			ok = true
+		} else if !browser && q.Refresh != "" {
+			pair, ok = s.issue(p.id, q.Refresh, false)
+		}
+	} else if verified != "" && !browser {
+		pair, ok = s.issue(p.id, "", false)
+	}
+	if !ok {
+		s.mu.Unlock()
+		fail(invalidSession)
+		return
+	}
+	p.sid = tokenID(pair.Access)
+	p.armExpiry()
 	if old := s.online[p.id]; old != nil {
 		if socket, ok := old.Conn.(*webSocket); ok {
 			socket.replaced()
@@ -135,11 +175,11 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 			}
 		}
 	}()
-	token := p.fileToken()
-	if token != "" {
-		defer fileSessions.Delete(token)
+	welcome := M{"op": "welcome", "serverId": s.id, "id": p.id, "admin": s.isAdmin(p.id), "creator": p.id == *admin, "storage": s.limits(), "history": s.db.History, "name": s.db.Name}
+	if !browser {
+		welcome["tokens"] = pair
 	}
-	p.send(wire(M{"op": "welcome", "fileToken": token, "serverId": s.id, "id": p.id, "admin": s.isAdmin(p.id), "creator": p.id == *admin, "storage": s.limits(), "history": s.db.History, "name": s.db.Name}))
+	p.send(wire(welcome))
 	p.send(s.brandEvent())
 	s.presence()
 	for id := range s.db.Users {
@@ -158,6 +198,9 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 				s.visit(p.id)
 			}
 			s.presence()
+		}
+		if p.expiry != nil {
+			p.expiry.Stop()
 		}
 		p.stopMedia()
 		p.discardExpired(time.Time{})
@@ -187,7 +230,7 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 			return
 		}
 		s.mu.Lock()
-		if s.deleted || s.online[p.id] != p || s.db.Users[p.id].Banned {
+		if s.deleted || s.online[p.id] != p || s.db.Users[p.id].Banned || !p.validGrant() {
 			s.mu.Unlock()
 			return
 		}

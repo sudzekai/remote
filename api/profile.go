@@ -68,6 +68,7 @@ func (p *peer) password(q request) {
 	}
 	u = before
 	u.Hash = string(h)
+	u.Grants = nil
 	s.db.Users[id] = u
 	if s.save() != nil {
 		s.db.Users[id] = before
@@ -78,6 +79,7 @@ func (p *peer) password(q request) {
 		other.Close()
 	}
 	p.result("password", "Пароль изменён", true)
+	p.send(nil)
 }
 func (p *peer) nickname(name string) {
 	s := p.space

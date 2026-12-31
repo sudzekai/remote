@@ -15,6 +15,10 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
     : settings(dataDir+"/Remote.ini",QSettings::IniFormat),
       accounts(dataDir+"/Accounts.ini",QSettings::IniFormat),
       tray(controller) {
+    if(accounts.childGroups().contains("login")){
+        accounts.remove("login");
+        accounts.sync();
+    }
     connect(&mediaDevices,&QMediaDevices::audioInputsChanged,this,[this]{
         inputs=QMediaDevices::audioInputs();
         emit devicesChanged(false,true);
@@ -72,5 +76,12 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
     connect(&audio,&Audio::failed,this,[this]{emit note("Звук источника недоступен");});
     connect(&video,&Video::failed,this,[this](QString why){stopShare();emit note(why);});
     connect(&heartbeat,&QTimer::timeout,this,[this]{if(socket){pingTime.start();socket->write("{\"op\":\"ping\"}\n");}});
-    connect(&deadline,&QTimer::timeout,this,[this]{closeRoom("Сервер не отвечает");});
+    retry.setSingleShot(true);
+    renew.setSingleShot(true);
+    deadline.setSingleShot(true);
+    connect(&retry,&QTimer::timeout,this,&Bridge::resumeSession);
+    connect(&renew,&QTimer::timeout,this,[this]{
+        if(!refreshToken.isEmpty()&&!signingOut)send({{"op","refresh"},{"refresh",refreshToken}});
+    });
+    connect(&deadline,&QTimer::timeout,this,[this]{interrupted("Сервер не отвечает");});
 }

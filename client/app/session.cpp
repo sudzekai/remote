@@ -13,9 +13,9 @@ void Bridge::read() {
             const auto problem=versionError(input.first(end));
             if(!problem.isEmpty()){closeRoom(problem);return;}
         }
-        if(!input.startsWith("HTTP/1.1 101 ")){closeRoom("Сервер отклонил подключение");return;}
+        if(!input.startsWith("HTTP/1.1 101 ")){interrupted("Сервер отклонил подключение");return;}
         input.remove(0,end+4);upgraded=true;
-        socket->write(auth);auth.clear();heartbeat.start(5000);
+        socket->write(auth);auth.fill(0);auth.clear();heartbeat.start(5000);
     }
     while(socket){
         int end=input.indexOf('\n');if(end<0)break;
@@ -23,16 +23,22 @@ void Bridge::read() {
         if(!line.startsWith('{'))continue;
         auto obj=QJsonDocument::fromJson(line).object();
         auto op=obj["op"].toString();
-        if(op=="welcome")fileToken=obj.take("fileToken").toString();
         if(obj.contains("storage"))fileLimit=qint64(obj["storage"].toObject()["MaxMB"].toInt(100))<<20;
-        if(op=="error"){closeRoom(obj["text"].toString());return;}
-        deadline.start(45000);
+        if(op=="error"){
+            if(obj["expired"].toBool()&&!refreshToken.isEmpty()){
+                accounts.remove("tokens/"+(currentKey.isEmpty()?pendingKey:currentKey));accounts.sync();
+            }
+            closeRoom(obj["text"].toString());return;
+        }
+        if(op=="tokens"){tokens(obj.take("tokens").toObject());continue;}
+        if(op=="signedOut"||(op=="profileResult"&&obj["action"]=="password"&&obj["ok"].toBool())){
+            forget(loginAddress,loginTls,loginName,ClientRules::accountScope(roomId,{}));
+            closeRoom(op=="signedOut"?"":"Пароль изменён. Войдите снова.");return;
+        }
+        if(op=="profileResult"&&obj["action"]=="logout"){signingOut=false;emit note(obj["text"].toString());}
+        if(!signingOut)deadline.start(45000);
         if(op=="serverInfo"){closeRoom("");emit eventData(obj.toVariantMap());return;}
         if(op=="welcome")acceptSession(obj);
-        if(op=="profileResult"&&obj["action"]=="password"){
-            if(!nextPassword.isEmpty()&&obj["ok"].toBool()){accounts.setValue(currentKey,nextPassword);accounts.sync();}
-            nextPassword.clear();
-        }
         if(op=="pong"&&pingTime.isValid()){emit latency(int(pingTime.elapsed()));pingTime.invalidate();}
         if(op=="rtc"){rtc.fromServer(obj);continue;}
         if(op=="demand"){
@@ -43,13 +49,54 @@ void Bridge::read() {
     }
 }
 
-void Bridge::closeRoom(QString why) {
-    keepAwake(false);
-    cancelPreviews();posters.clear();cacheScope.clear();pendingKey.clear();protectedPassword.clear();resetTransfers();
-    nextPassword.clear();currentKey.clear();joined=false;rtc.stop();preview.leave();audio.leave();video.stop();webcam.stop();remoteVideo.clear();streams.clear();user.clear();
+void Bridge::releaseConnection(){
     if(socket){auto s=socket;socket=nullptr;s->disconnect(this);s->abort();s->deleteLater();}
-    heartbeat.stop();deadline.stop();input.clear();auth.clear();upgraded=false;
+    heartbeat.stop();deadline.stop();renew.stop();retry.stop();
+    input.clear();auth.fill(0);auth.clear();upgraded=false;
+    keepAwake(false);cancelPreviews();joined=false;
+    rtc.stop();preview.leave();audio.leave();video.stop();webcam.stop();
+    remoteVideo.clear();streams.clear();
+}
+
+void Bridge::closeRoom(QString why) {
+    releaseConnection();
+    posters.clear();cacheScope.clear();pendingKey.clear();resetTransfers();
+    currentKey.clear();roomId.clear();refreshToken.clear();user.clear();
+    attempts=0;restoring=false;signingOut=false;
     emit offline(why);
+}
+
+void Bridge::logout(){
+    if(refreshToken.isEmpty()){forget(loginAddress,loginTls,loginName,ClientRules::accountScope(roomId,{}));closeRoom("");return;}
+    if(!socket||!upgraded||restoring||signingOut)return;
+    signingOut=true;
+    renew.stop();send({{"op","logout"}});deadline.start(8000);
+}
+
+void Bridge::recoverMedia(){
+    if(joined&&!restoring)interrupted("Потеряно соединение WebRTC");
+}
+
+void Bridge::interrupted(QString reason){
+    if(signingOut){
+        forget(loginAddress,loginTls,loginName,ClientRules::accountScope(roomId,{}));
+        closeRoom("Выход на сервере не подтверждён. Проверьте сессии после входа.");return;
+    }
+    if(refreshToken.isEmpty()||roomId.isEmpty()||user.isEmpty()){closeRoom(reason);return;}
+    restoring=true;
+    const int delay=qMin(30,1<<qMin(attempts,5));
+    ++attempts;
+    emit reconnecting(attempts,delay);
+    releaseConnection();pauseTransfers();
+    retry.start(1000*delay);
+}
+
+void Bridge::resumeSession(){
+    if(!restoring)return;
+    QVariantMap request{{"op","resume"},{"login",loginName},{"serverId",roomId},{"automatic",true},
+                        {"access",accessToken},{"refresh",refreshToken}};
+    auth=QJsonDocument::fromVariant(request).toJson(QJsonDocument::Compact)+'\n';
+    openSocket(QUrl("https://"+loginAddress).host(),portNumber);
 }
 
 void Bridge::login(QString address,QString tls,QVariantMap credentials,bool remember) {
@@ -63,16 +110,15 @@ void Bridge::login(QString address,QString tls,QVariantMap credentials,bool reme
     auto sid=credentials.value("serverId").toString();
     pendingKey=accountKey(address,tls,loginName,ClientRules::accountScope(sid,credentials.value("server").toString()));
     rememberAccount=remember;
-    if(credentials.value("op")=="lookup"){pendingKey.clear();}
+    if(credentials.value("op")=="lookup")pendingKey.clear();
     else if(credentials.value("password").toString().isEmpty()){
         if(credentials.value("op")!="login"){closeRoom("Введите пароль");return;}
-        protectedPassword=accounts.value(pendingKey).toByteArray();
-        auto plain=protect(protectedPassword,pendingKey,false);
-        if(plain.isEmpty()){closeRoom("Сохранённый пароль недоступен. Введите его ещё раз.");return;}
-        credentials["password"]=QString::fromUtf8(plain);
-        SecureZeroMemory(plain.data(),plain.size());
-    }else if(remember){
-        protectedPassword=protect(credentials.value("password").toString().toUtf8(),pendingKey,true);
+        const auto key="tokens/"+pendingKey;
+        auto plain=protect(accounts.value(key).toByteArray(),key,false);
+        if(plain.isEmpty()){closeRoom("Сессия недоступна. Введите пароль.");return;}
+        refreshToken=QString::fromUtf8(plain);
+        plain.fill(0);
+        credentials["op"]="resume";credentials["refresh"]=refreshToken;
     }
     auth=QJsonDocument::fromVariant(credentials).toJson(QJsonDocument::Compact)+'\n';
     portNumber=u.port(443);openSocket(u.host(),portNumber);
@@ -84,11 +130,12 @@ void Bridge::openSocket(QString destination,int port) {
     connect(socket,&QSslSocket::encrypted,this,[this]{
         socket->write("GET /room HTTP/1.1\r\nHost: "+host.toUtf8()+"\r\nConnection: Upgrade\r\nUpgrade: remote-v1\r\nX-Remote-Version: " REMOTE_VERSION "\r\n\r\n");
     });
-    connect(socket,&QSslSocket::errorOccurred,this,[this](auto){if(socket)closeRoom(socket->errorString());});
+    connect(socket,&QSslSocket::disconnected,this,[this]{if(socket)interrupted("Соединение прервано");});
+    connect(socket,&QSslSocket::errorOccurred,this,[this](auto){if(socket)interrupted(socket->errorString());});
     deadline.start(15000);
     socket->connectToHostEncrypted(destination,port,host);
 }
 
 void Bridge::send(QVariantMap data) {
-    if(socket&&upgraded)socket->write(QJsonDocument::fromVariant(data).toJson(QJsonDocument::Compact)+'\n');
+    if(socket&&upgraded&&!restoring)socket->write(QJsonDocument::fromVariant(data).toJson(QJsonDocument::Compact)+'\n');
 }

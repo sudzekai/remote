@@ -67,7 +67,7 @@ Rectangle {
                 Field { id:login;placeholderText:"Логин";maximumLength:32;onTextEdited:password.clear();onAccepted:enter() }
                 Field {id:inviteInput;visible:registerMode;placeholderText:"Код приглашения (если нужен)";maximumLength:64}
                 Field { id:displayName;visible:registerMode;placeholderText:"Отображаемое имя";maximumLength:32 }
-                Field { id:password;echoMode:TextInput.Password;placeholderText:savedLogin?"Пароль сохранён":"Пароль · от 8 символов";onAccepted:enter() }
+                Field { id:password;echoMode:TextInput.Password;placeholderText:savedLogin?"Сессия сохранена":"Пароль · от 8 символов";onAccepted:enter() }
                 RowLayout {
                     RemoteCheck {id:remember;checked:true;text:"Запомнить аккаунт";ToolTip.visible:hovered;ToolTip.text:"Автоматически входить при запуске Remote"}
                     Item {Layout.fillWidth:true}

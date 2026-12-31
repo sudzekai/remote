@@ -1,7 +1,7 @@
 import { play, prepareAudio, presence } from './winter.js'
 import { microphone } from './mic.js'
 const $ = (id) => document.getElementById(id)
-export function voice(send, info) {
+export function voice(send, info, recover) {
   let call,
     muted = localStorage.micMuted === '1',
     deaf = localStorage.deaf === '1'
@@ -116,13 +116,13 @@ export function voice(send, info) {
         ui()
       }
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed') fail(c, 'Сбой WebRTC. Проверьте подключение к сети')
+        if (pc.connectionState === 'failed' && c === call) recover()
         if (pc.connectionState === 'connected') {
           clearTimeout(c.timer)
           $('join').textContent = 'Отключиться'
         }
       }
-      c.timer = setTimeout(() => fail(c, 'Сервер голосовой связи недоступен'), 23000)
+      c.timer = setTimeout(() => { if (c === call) recover() }, 23000)
       send('voice', { value: true, deaf })
       c.requested = true
       mute()
@@ -146,6 +146,8 @@ export function voice(send, info) {
     join()
   }
   return {
+    active: () => !!call,
+    join,
     leave,
     tab: mic.tab,
     people(me, list) {
@@ -161,7 +163,7 @@ export function voice(send, info) {
     async handle(m) {
       const c = call
       if (!c || m.session !== c.id) return
-      if (m.state === 'failed') return fail(c, 'Сбой подключения WebRTC')
+      if (m.state === 'failed') return recover()
       if (!m.sdp) return
       if (/^m=(?!audio )/m.test(m.sdp)) return fail(c, 'Канал поддерживает только звук')
       try {

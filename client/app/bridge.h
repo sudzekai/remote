@@ -41,7 +41,7 @@ class Bridge : public QObject {
     QSettings accounts;
 
     // Attachment queue
-    QString cacheScope,fileToken;
+    QString cacheScope,accessToken;
     Posters posters{[this](QString id,QString jpg){emit posterReady(id,jpg);}};
     QNetworkAccessManager net;
     QTemporaryDir scratch;
@@ -84,9 +84,16 @@ class Bridge : public QObject {
     void configureKeys();
     Tray &tray;
     QString pendingKey,currentKey,loginAddress,loginTls,loginName;
-    QByteArray nextPassword;
+    QTimer retry,renew;
+    QString roomId,refreshToken;
+    int attempts=0;
+    bool restoring=false,signingOut=false;
+    void releaseConnection();
+    void interrupted(QString reason);
+    void resumeSession();
+    bool tokens(QJsonObject pair);
+    void pauseTransfers();
     QString pick(bool save=false,QString initial={},bool theme=false);
-    QByteArray protectedPassword;
     bool rememberAccount=false;
     static QString accountKey(QString address,QString tls,QString login,QString room);
     static QByteArray protect(QByteArray data,const QString &key,bool encrypt);
@@ -131,6 +138,8 @@ public:
     Q_INVOKABLE QVariantMap loadTheme();
     Q_INVOKABLE bool exportTheme(QVariantMap data);
     Q_INVOKABLE void save(QVariantList servers);
+    Q_INVOKABLE void logout();
+    Q_INVOKABLE void recoverMedia();
     Q_INVOKABLE void closeRoom(QString why);
     Q_INVOKABLE void login(QString address,QString tls,QVariantMap credentials,bool remember);
     void openSocket(QString destination,int port);
@@ -212,6 +221,7 @@ signals:
     void posterReady(QString id,QString jpeg);
     void eventData(QVariantMap data);
     void offline(QString why);
+    void reconnecting(int attempt,int delay);
     void note(QString text);
     void stats(QString text);
     void ended();

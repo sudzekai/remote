@@ -1,15 +1,12 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"io/fs"
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -19,27 +16,7 @@ import (
 var browserFiles embed.FS
 
 const cookieName = "__Secure-RemoteWeb"
-const sessionAge = 14 * 24 * time.Hour
-
-type webLogin struct {
-	room            *space
-	login, verified string
-	expiry          time.Time
-	socket          *webSocket
-}
-type browserSessions struct {
-	sync.Mutex
-	entries map[[32]byte]*webLogin
-}
-
-func (b *browserSessions) revoke(key [32]byte) {
-	if s := b.entries[key]; s != nil {
-		delete(b.entries, key)
-		if s.socket != nil {
-			s.socket.Close()
-		}
-	}
-}
+const refreshCookie = "__Secure-RemoteRefresh"
 
 type webSocket struct {
 	net.Conn
@@ -70,28 +47,27 @@ func (c *webSocket) SetWriteDeadline(t time.Time) error { return c.ws.SetWriteDe
 func (c *webSocket) SetReadDeadline(t time.Time) error  { return c.ws.SetReadDeadline(t) }
 
 func (h *catalog) webRoutes(mux *http.ServeMux) {
-	b := browserSessions{entries: make(map[[32]byte]*webLogin)}
+
 	mux.HandleFunc("/web/files/", func(w http.ResponseWriter, r *http.Request) {
 		var p *peer
-		if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			if x, found := fileSessions.Load(t); found {
-				p = x.(*peer)
+		t, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !bearer {
+			if c, e := r.Cookie(cookieName); e == nil {
+				t = c.Value
 			}
-		} else if c, e := r.Cookie(cookieName); e == nil {
 			if origin := r.Header.Get("Origin"); (r.Method != "GET" && r.Method != "HEAD" || origin != "") && origin != "https://"+r.Host {
 				http.Error(w, "Origin", 403)
 				return
 			}
-			b.Lock()
-			s := b.entries[sha256.Sum256([]byte(c.Value))]
-			if s != nil && time.Now().Before(s.expiry) && s.socket != nil {
-				s.room.mu.Lock()
-				if x := s.room.online[s.login]; x != nil && x.Conn == s.socket && s.room.db.Users[s.login].Hash == s.verified {
-					p = x
+		}
+		if room, login := h.tokenRoom(t); room != nil {
+			room.mu.Lock()
+			if _, ok := room.access(login, t, !bearer); ok {
+				if live := room.online[login]; live != nil && live.sid == tokenID(t) {
+					p = live
 				}
-				s.room.mu.Unlock()
 			}
-			b.Unlock()
+			room.mu.Unlock()
 		}
 		if p == nil {
 			http.Error(w, "Войдите снова", 401)
@@ -120,79 +96,123 @@ func (h *catalog) webRoutes(mux *http.ServeMux) {
 			http.Error(w, "Origin", 403)
 			return
 		}
-		var token string
-		if c, e := r.Cookie(cookieName); e == nil {
-			token = c.Value
+		cookie := func(name string) string {
+			if c, e := r.Cookie(name); e == nil {
+				return c.Value
+			}
+			return ""
 		}
-		key := sha256.Sum256([]byte(token))
-		setCookie := func(value string, age int) {
-			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, Path: "/web/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: age})
+		access, refresh := cookie(cookieName), cookie(refreshCookie)
+		setPair := func(pair tokenPair) {
+			set := func(name, path, value string, ttl time.Duration) {
+				age := int(ttl.Seconds())
+				if value == "" {
+					age = -1
+				}
+				http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: age})
+			}
+			set(cookieName, "/web/", pair.Access, accessAge)
+			set(refreshCookie, "/web/session", pair.Refresh, refreshAge)
 		}
-		if path == "session" && r.Method != "PUT" {
+		room, login := h.tokenRoom(access)
+		if path == "session" {
 			if r.Method == "DELETE" {
-				b.Lock()
-				b.revoke(key)
-				b.Unlock()
-				setCookie("", -1)
+				if refresh != "" {
+					room, login = h.tokenRoom(refresh)
+				}
+				if room != nil {
+					room.mu.Lock()
+					id := tokenID(access)
+					if refresh != "" {
+						id = tokenID(refresh)
+					}
+					g, exists := room.db.Users[login].Grants[id]
+					if exists && g.Browser && (g.Refresh == digestToken(refresh) || g.Access == digestToken(access)) {
+						if !room.revokeGrant(login, id) {
+							room.mu.Unlock()
+							http.Error(w, "Ошибка выхода", 500)
+							return
+						}
+						if p := room.online[login]; p != nil && p.sid == id {
+							p.Close()
+						}
+					}
+					room.mu.Unlock()
+				}
+				setPair(tokenPair{})
 				w.WriteHeader(204)
 				return
 			}
-			if r.Method != "POST" {
-				http.Error(w, "POST required", 405)
+			if r.Method == "POST" {
+				var q request
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil || (q.Op != "login" && q.Op != "register") {
+					http.Error(w, "Проверьте данные", 400)
+					return
+				}
+				q.Login = strings.ToLower(strings.TrimSpace(q.Login))
+				room = h.resolve(strings.TrimSpace(q.Server))
+				if room == nil {
+					http.Error(w, "Укажите имя сервера", 404)
+					return
+				}
+				var hash string
+				if msg := room.auth(q, &hash); msg != "" {
+					http.Error(w, msg, 401)
+					return
+				}
+				room.mu.Lock()
+				defer room.mu.Unlock()
+				if room.db.Users[q.Login].Hash != hash {
+					http.Error(w, invalidSession, 401)
+					return
+				}
+				pair, ok := room.issue(q.Login, "", true)
+				if !ok {
+					http.Error(w, "Сервер занят", 503)
+					return
+				}
+				setPair(pair)
+				w.WriteHeader(204)
 				return
 			}
-			var q request
-			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil || (q.Op != "login" && q.Op != "register") {
-				http.Error(w, "Проверьте данные", 400)
+			if r.Method != "PUT" {
+				http.Error(w, "Method", 405)
 				return
 			}
-			q.Login = strings.ToLower(strings.TrimSpace(q.Login))
-			room := h.resolve(strings.TrimSpace(q.Server))
-			if room == nil {
-				http.Error(w, "Укажите имя сервера", 404)
-				return
-			}
-			var hash string
-			if msg := room.auth(q, &hash); msg != "" {
-				http.Error(w, msg, 401)
-				return
-			}
-			b.Lock()
-			defer b.Unlock()
-			for k, v := range b.entries {
-				if time.Now().After(v.expiry) || k == key || (v.room == room && v.login == q.Login) {
-					b.revoke(k)
+			if room != nil {
+				room.mu.Lock()
+				g, ok := room.access(login, access, true)
+				room.mu.Unlock()
+				if ok && g.Until > time.Now().Add(2*time.Minute).UnixMilli() {
+					w.WriteHeader(204)
+					return
 				}
 			}
-			if len(b.entries) >= 4096 {
-				http.Error(w, "Сервер занят", 503)
-				return
+			room, login = h.tokenRoom(refresh)
+			if room != nil && refresh != "" {
+				room.mu.Lock()
+				defer room.mu.Unlock()
+				if pair, ok := room.issue(login, refresh, true); ok {
+					if p := room.online[login]; p != nil && p.sid == tokenID(refresh) {
+						p.armExpiry()
+					}
+					setPair(pair)
+					w.WriteHeader(204)
+					return
+				}
 			}
-			value := rand.Text()
-			newKey := sha256.Sum256([]byte(value))
-			time.AfterFunc(sessionAge, func() { b.Lock(); defer b.Unlock(); b.revoke(newKey) })
-			b.entries[newKey] = &webLogin{room: room, login: q.Login, verified: hash, expiry: time.Now().Add(sessionAge)}
-			setCookie(value, int(sessionAge.Seconds()))
-			w.WriteHeader(204)
+			http.Error(w, invalidSession, 401)
 			return
 		}
-		b.Lock()
-		s := b.entries[key]
-		b.Unlock()
-		if s == nil || time.Now().After(s.expiry) {
-			http.Error(w, "Войдите снова", 401)
+		if room == nil {
+			http.Error(w, invalidSession, 401)
 			return
 		}
-		s.room.mu.Lock()
-		u := s.room.db.Users[s.login]
-		valid := !s.room.deleted && !u.Banned && u.Hash == s.verified
-		s.room.mu.Unlock()
+		room.mu.Lock()
+		_, valid := room.access(login, access, true)
+		room.mu.Unlock()
 		if !valid {
-			http.Error(w, "Войдите снова", 401)
-			return
-		}
-		if path == "session" {
-			w.WriteHeader(204)
+			http.Error(w, invalidSession, 401)
 			return
 		}
 		up := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
@@ -203,24 +223,6 @@ func (h *catalog) webRoutes(mux *http.ServeMux) {
 		ws.SetReadLimit(270000)
 		c := &webSocket{Conn: ws.UnderlyingConn(), ws: ws}
 		defer c.Close()
-		b.Lock()
-		if b.entries[key] != s {
-			b.Unlock()
-			return
-		}
-		if s.socket != nil {
-			s.socket.replaced()
-		}
-		s.socket = c
-		b.Unlock()
-		defer func() {
-			b.Lock()
-			if s.socket == c {
-				s.socket = nil
-			}
-			b.Unlock()
-		}()
-
-		h.joinRoom(c, c, s.room, request{Op: "login", Login: s.login}, s.verified, true)
+		h.joinRoom(c, c, room, request{Op: "resume", Login: login, Access: access, Automatic: r.URL.Query().Get("auto") == "1"}, "", true)
 	})
 }

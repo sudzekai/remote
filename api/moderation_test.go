@@ -132,6 +132,11 @@ func TestRestrictionsAndRemoval(t *testing.T) {
 	upload := httptest.NewRequest("PUT", "/", strings.NewReader("ab"))
 	upload.Header.Set("X-File-Name", "x")
 	response := httptest.NewRecorder()
+	pair, issued := s.issue(guest.id, "", false)
+	if !issued {
+		t.Fatal("guest session")
+	}
+	guest.sid = tokenID(pair.Access)
 	guest.serveFile(response, upload, newID())
 	if guest.voice || guest.screen || guest.camera || response.Code != 403 || len(guest.drafts) != 0 || len(s.db.History) != 1 {
 		t.Fatal("restriction bypass")

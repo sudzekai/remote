@@ -18,12 +18,12 @@ void Bridge::attachUrls(QVariantList urls) {
 }
 
 void Bridge::sendFile() {
-    auto token=fileToken;
+    auto token=accessToken;
     std::vector<wchar_t> paths(65536);
     OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=GetActiveWindow();
     dialog.lpstrFile=paths.data();dialog.nMaxFile=65536;
     dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_ALLOWMULTISELECT;
-    if(!GetOpenFileNameW(&dialog)||token!=fileToken)return;
+    if(!GetOpenFileNameW(&dialog)||token!=accessToken)return;
     auto first=QString::fromWCharArray(paths.data());
     auto ptr=paths.data()+first.size()+1;
     QVariantList list;
@@ -62,7 +62,7 @@ void Bridge::batchResult(bool ok) {
 
 void Bridge::fetchFile(QVariantMap f,QString action) {
     auto id=f["file"].toString();
-    if(fileToken.isEmpty()||!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch())return;
+    if(accessToken.isEmpty()||!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch())return;
     for(auto j:std::as_const(downloads))if(j->id==id){
         if(action=="cancel"){
             stopJob(j,false);j->state="cancelled";changed(j);pump(true);return;
@@ -100,7 +100,7 @@ QNetworkRequest Bridge::request(QString id) {
     QNetworkRequest r(QUrl("https://"+loginAddress+"/web/files/"+id));
     r.setPeerVerifyName(host);
     r.setRawHeader("Host",host.toUtf8());
-    r.setRawHeader("Authorization","Bearer "+fileToken.toUtf8());
+    r.setRawHeader("Authorization","Bearer "+accessToken.toUtf8());
     r.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     r.setTransferTimeout(60000);
     return r;
@@ -126,14 +126,14 @@ void Bridge::stopJob(Job j,bool discard) {
         QFile::remove(scratch.filePath(j->key+".jpg"));
         if(!discard&&QFileInfo(j->path).absolutePath()==scratch.path())QFile::remove(j->path);
     }
-    if(discard&&!j->down&&!j->key.isEmpty()&&!fileToken.isEmpty())
+    if(discard&&!j->down&&!j->key.isEmpty()&&!accessToken.isEmpty())
         net.deleteResource(request(j->key));
 }
 
 void Bridge::resetTransfers() {
     for(auto j:drafts)stopJob(j,false);
     for(auto j:downloads)stopJob(j,false);
-    drafts.clear();downloads.clear();fileToken.clear();changed();
+    drafts.clear();downloads.clear();accessToken.clear();changed();
 }
 
 QString Bridge::cleanName(QString name) {
@@ -192,7 +192,18 @@ void Bridge::finishDownload(Job j) {
     downloaded(j);
 }
 
+void Bridge::pauseTransfers(){
+    for(const auto &job:drafts+downloads){
+        if(job->state!="active"&&(job->down||(job->state!="ready"&&job->state!="error")))continue;
+        auto reply=job->reply.data();job->reply=nullptr;
+        if(reply){reply->disconnect(this);reply->abort();reply->deleteLater();}
+        job->sink.reset();job->hash.reset();job->done=0;job->state="queued";
+        changed(job);
+    }
+}
+
 void Bridge::pump(bool down) {
+    if(restoring||accessToken.isEmpty())return;
     auto jobs=down?downloads:drafts;
     int available=2;
     for(auto j:jobs)if(j->state=="active")--available;
@@ -265,7 +276,7 @@ void Bridge::prepare(Job j,QImage clipboard) {
 }
 
 void Bridge::attach(QString path,QImage img) {
-    if(fileToken.isEmpty()||!scratch.isValid())return;
+    if(accessToken.isEmpty()||!scratch.isValid())return;
     auto j=std::make_shared<Transfer>();j->id=uuid();j->path=path;j->name=QFileInfo(path).fileName();
     j->kind=ClientRules::attachmentKind(path);
     drafts.append(j);

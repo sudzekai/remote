@@ -1,0 +1,67 @@
+const {chromium}=require('playwright')
+;(async()=>{
+  const b=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true,args:['--allow-loopback-in-peer-connection','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']})
+  try{
+    const errors=[]
+    async function open(login){
+      const c=await b.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'})
+      const p=await c.newPage()
+      p.setDefaultTimeout(15000)
+      p.on('pageerror',e=>errors.push(e.message))
+      await p.addInitScript(()=>{window.connections=[];window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...a){super(...a);window.connections.push(this)}}})
+      await p.goto(process.argv[2])
+      await p.fill('[name=login]',login)
+      await p.fill('[name=password]','previous')
+      await p.click('#submit')
+      await p.waitForSelector('#room')
+      const cookies=await c.cookies()
+      if(cookies.length!==2||cookies.some(k=>!k.secure||!k.httpOnly||k.sameSite!=='Strict'))throw Error('cookies')
+      return p
+    }
+    const p=await open('user'),q=await open(process.argv[3])
+    const c=p.context()
+    for(const page of [p,q]){
+      await page.click('#join')
+      await page.waitForFunction(()=>window.connections.at(-1)?.connectionState==='connected')
+    }
+    await p.click('#mic')
+    await p.click('#deaf')
+    await p.fill('#draft','draft test')
+    await p.setInputFiles('#file',{name:'draft.txt',mimeType:'text/plain',buffer:Buffer.from('test')})
+    await p.waitForSelector('#transfer :visible')
+    await c.setOffline(true)
+    await p.waitForSelector('#status')
+    const refresh = async () => (await c.cookies()).find(x=>x.name.endsWith('Refresh'))?.value
+    const before=await refresh()
+    await c.clearCookies({name:'__Secure-RemoteWeb'})
+    await q.fill('#draft','missed message')
+    await q.click('#send')
+    await q.waitForSelector('#feed :text("missed message")')
+    await c.setOffline(false)
+    await p.waitForSelector('#feed :text("missed message")')
+    await p.waitForFunction(()=>window.connections.length>1&&window.connections.at(-1)?.connectionState==='connected')
+    if(!before || !await refresh() || before===await refresh())throw Error('rotation')
+    if(await p.getAttribute('#deaf','aria-pressed')!=='true')throw Error('headset')
+    await p.click('#deaf')
+    if(await p.getAttribute('#mic','aria-pressed')!=='true')throw Error('mic')
+    if(await p.inputValue('#draft')!=='draft test')throw Error('draft lost')
+    await p.click('#send')
+    await q.waitForSelector('#feed :text("draft test")')
+    await q.waitForSelector('#feed :text("draft.txt")')
+    await c.setOffline(true)
+    await p.click('#status')
+    await c.setOffline(false)
+    await p.waitForTimeout(1400)
+    if(!await p.isVisible('#status'))throw Error('cancel')
+    await p.click('#status')
+    await p.waitForSelector('#status',{state:'hidden'})
+    for(const page of [p,q]){
+      await page.click('#self')
+      await page.click('#sessions summary')
+      await page.waitForSelector('#sessionRows :text("текущая")')
+      await page.click('#logout')
+      await page.waitForSelector('#auth')
+    }
+    if(errors.length)throw Error(errors.join(','))
+  }finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

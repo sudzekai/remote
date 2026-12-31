@@ -170,7 +170,11 @@ Popup {
                     RemoteButton {text:"Сбросить баннер";onClicked:hub.send({op:"userBanner",text:""})}
                     RemoteButton {text:"Профиль";onClicked:win.openProfile(win.me)}
                 }
-                LabelText {text:"Регистрация   ·   "+memberDate(profiles[me]?.created);color:win.dim;font.pixelSize:13}
+                RowLayout {
+                    Layout.fillWidth:true
+                    LabelText {Layout.fillWidth:true;text:"Регистрация   ·   "+memberDate(profiles[me]?.created);color:win.dim;font.pixelSize:13}
+                    RemoteButton {text:"Сессии";onClicked:sessionsDialog.open()}
+                }
                 LabelText {text:"Цвет имени";font.bold:true}
                 RowLayout {
                     spacing:8
@@ -201,7 +205,7 @@ Popup {
                     hub.passwordChange(me,oldPassword.text,newPassword.text);oldPassword.clear();newPassword.clear()
                 }}
                     Item {Layout.fillWidth:true}
-                    RemoteButton {text:"Выйти из аккаунта";danger:true;onClicked:{soundDialog.close();switchServer();forgetAccount()}}
+                    RemoteButton {text:"Выйти из аккаунта";danger:true;onClicked:{soundDialog.close();hub.logout()}}
                     RemoteButton {visible:!creator;danger:true;text:"Удалить аккаунт";onClicked:deleteDialog.ask("deleteSelf",me)}
                 }
                 LabelText {visible:!!profileInfo;text:profileInfo;color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}

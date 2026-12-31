@@ -95,6 +95,7 @@ export function attachments(info, send, clear) {
     update()
   }
   function pump() {
+    if (!online) return
     for (const f of drafts) {
       if (running >= 2) return
       if (!f.queued) continue
@@ -577,15 +578,25 @@ export function attachments(info, send, clear) {
     render,
     configure(storage) {
       max = storage?.MaxMB || 100
-      online = true
+      if (!online) {
+        online = true
+        for (const f of drafts) start(f)
+      }
       update()
     },
-    reset() {
+    reset(keep = false) {
       epoch++
       folder = null
       online = busy = false
       view.close()
-      for (const f of [...drafts]) drop(f, false)
+      for (const f of [...drafts]) {
+        if (!keep) drop(f, false)
+        else {
+          f.key = null
+          f.ready = f.queued = false
+          f.xhr?.abort()
+        }
+      }
       for (const j of jobs.values()) j.controller?.abort()
       jobs.clear()
       queue.length = 0

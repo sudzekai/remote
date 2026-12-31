@@ -18,8 +18,12 @@ func TestAttachmentBatch(t *testing.T) {
 	s.db.Policy.Storage = storageLimits{1, 8, 7, 150}
 	mux := http.NewServeMux()
 	testCatalog(s).webRoutes(mux)
-	token := p.fileToken()
-	defer fileSessions.Delete(token)
+	pair, ok := s.issue("user", "", false)
+	if !ok {
+		t.Fatal("session")
+	}
+	token := pair.Access
+	p.sid = tokenID(token)
 	req := func(method, id, data string, code int) string {
 		r := httptest.NewRequest(method, "https://localhost/web/files/"+id, strings.NewReader(data))
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -71,6 +75,6 @@ func TestAttachmentBatch(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) || len(p.drafts) != 0 {
 		t.Fatal("expiry")
 	}
-	fileSessions.Delete(token)
+	s.revokeGrant(p.id, p.sid)
 	req("GET", id, "", 401)
 }

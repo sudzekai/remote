@@ -4,6 +4,8 @@ import "encoding/json"
 
 type M = map[string]any
 type request struct {
+	Automatic           bool
+	Access, Refresh     string
 	Type, SDP, Session  string
 	Reply               string
 	Rotation            rotation

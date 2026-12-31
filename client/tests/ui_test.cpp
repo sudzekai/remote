@@ -2,6 +2,47 @@
 #include "app/crashes.h"
 #include <QQmlExpression>
 #include <QEventLoop>
+#include <QSslConfiguration>
+#include <QSslSocket>
+
+// Optional integration test against the loopback TLS fixture in api/tokens_test.go.
+static bool reconnectTest(Bridge &bridge,int port){
+    QFile file(qEnvironmentVariable("REMOTE_TEST_CERT"));
+    if(!file.open(QIODevice::ReadOnly))return false;
+    auto config=QSslConfiguration::defaultConfiguration();
+    config.addCaCertificate(QSslCertificate(file.readAll(),QSsl::Der));
+    QSslConfiguration::setDefaultConfiguration(config);
+    const auto address="127.0.0.1:"+QString::number(port);
+    QString room;
+    int welcomes=0,retries=0;
+    bool restored=false,offline=false;
+    QObject scope;
+    QObject::connect(&bridge,&Bridge::eventData,&scope,[&](QVariantMap data){
+        if(data["op"]!="welcome")return;
+        room=data["serverId"].toString();
+        restored=data["restored"].toBool();
+        if(data["remembered"].toBool()&&!data.contains("tokens"))++welcomes;
+    });
+    QObject::connect(&bridge,&Bridge::reconnecting,&scope,[&](int,int){++retries;});
+    QObject::connect(&bridge,&Bridge::offline,&scope,[&](QString why){offline=true;if(!why.isEmpty())qWarning()<<why;});
+    auto wait=[](auto ready){
+        QElapsedTimer timer;timer.start();
+        while(!ready()&&timer.elapsed()<7000)QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+        return ready();
+    };
+    bridge.login(address,{},{{"op","login"},{"login","user"},{"password","previous"}},true);
+    if(!wait([&]{return welcomes==1;}))return false;
+    auto socket=bridge.findChild<QSslSocket*>();
+    if(!socket)return false;
+    socket->abort();
+    if(!wait([&]{return welcomes==2;})||!restored||retries!=1)return false;
+    bridge.closeRoom({});
+    bridge.login(address,{},{{"op","login"},{"login","user"},{"serverId",room}},true);
+    if(!wait([&]{return welcomes==3;}))return false;
+    offline=false;
+    bridge.logout();
+    return wait([&]{return offline;})&&!bridge.stored(address,{},"user",ClientRules::accountScope(room,{}));
+}
 
 int main(int argc, char **argv) {
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -26,8 +67,12 @@ int main(int argc, char **argv) {
     if(!Crashes::save(exported,rows.first().toMap()["text"].toString())||!QFileInfo(exported).size())return 1;
     auto report=rows.first().toMap()["id"].toString();
     if(Crashes::list("../"+report).size()!=1)return 1;
+    QSettings oldAccounts(data.filePath("Accounts.ini"),QSettings::IniFormat);
+    oldAccounts.setValue("login/old","test");oldAccounts.sync();
     Tray tray;
     Bridge bridge(tray,data.path());
+    oldAccounts.sync();if(oldAccounts.contains("login/old"))return 1;
+    if(int port=qEnvironmentVariableIntValue("REMOTE_TEST_PORT"))return reconnectTest(bridge,port)?0:1;
     AdminLink control;
     Updates updates(false);
     ClientRules rules;
@@ -97,6 +142,17 @@ int main(int argc, char **argv) {
     check("backToChat(); !voiceSpace");
     check("addMessage({id:'alice',name:'Alice',mid:'1',text:'**Hello**'}); historyModel.count===1");
     check("searching=true; searchWords.text='Hello'; messages.count===1");
+    check("composer.text='draft'; hub.reconnecting(1,1); reconnectDialog.visible && !!resumeState");
+    check("hub.reconnecting(2,2); composer.text==='draft' && retryAttempt===2");
+    check("restoreVoice(); !resumeState && composer.text==='draft'");
+    check("joined=true; people=[{id:'bob',name:'Bob',voice:true,screen:true,camera:true}]; voiceSpace=true; focused='bob'; showCamera={bob:true}; feeds.includes('Vbob')");
+    check("hub.reconnecting(1,1); !joined && resumeState.cameras.bob && resumeState.focused==='bob'");
+    check("joined=true; restoreView(resumeState); voiceSpace && focused==='bob' && showCamera.bob && feeds.includes('Vbob')");
+    check("joined=false; resumeState=null; reconnectDialog.close(); !voiceSpace");
+    check("sessionsDialog.open(); sessionsDialog.visible");
+    check("hub.eventData({op:'sessions',items:[{id:'sample1',browser:false,current:true,used:1,expires:2},{id:'sample2',browser:true,current:false,used:2,expires:3}]}); sessionRows.length===2");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("sessions.png");
+    check("sessionsDialog.close(); !sessionsDialog.visible");
     check("camDialog.open(); camDialog.visible");
     check("camDialog.close(); viewer.open(); viewer.visible");
     check("viewer.close(); hub.closeRoom(''); loginPage.visible && historyModel.count===0");

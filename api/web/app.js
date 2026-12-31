@@ -70,7 +70,14 @@ function send(op, data = {}) {
   ws.send(JSON.stringify({ op, ...data }))
   return true
 }
-const audio = voice(send, info)
+let attempts = 0, cancelled = false, restoreCall = false, reconnectId = 0, pending = false
+let lastPacket = 0, refreshRequest
+const audio = voice(send, info, () => {
+  if (!online || !ws) return
+  disconnect(true)
+  connected(false)
+  schedule()
+})
 const files = attachments(info, send, clearDraft)
 function connected(value) {
   online = value
@@ -122,13 +129,17 @@ sessions.onmessage = () => {
   if ($('settings').open) $('settings').close()
   if ($('viewer').open) $('viewer').close()
   $('mini').close()
+  $('sessionRows').replaceChildren()
   $('room').hidden = true
   $('gate').hidden = false
   $('error').textContent = 'Аккаунт изменён в другой вкладке. Обновите страницу для входа.'
   $('submit').disabled = true
 }
-function disconnect() {
-  files.reset()
+function disconnect(keep = false) {
+  ++reconnectId
+  pending = false
+  restoreCall = keep && (restoreCall || audio.active())
+  files.reset(keep)
   clearTimeout(retry)
   clearTimeout(saveTimer)
   audio.leave()
@@ -179,7 +190,8 @@ form.onsubmit = async (e) => {
     await cache.forget().catch(() => {})
     draft.value = ''
     sessions.postMessage('switch')
-    connect()
+    cancelled = false
+    connect(false)
   } catch {
     $('error').textContent = 'Нет связи с сервером'
   } finally {
@@ -213,14 +225,28 @@ function display() {
   members()
   history()
 }
-function connect() {
-  if (closing) return
-  disconnect()
-  ws = new WebSocket('wss://' + location.host + '/web/socket')
+function connect(automatic) {
+  if (closing || cancelled) return
+  disconnect(!!state)
+  ws = new WebSocket('wss://' + location.host + '/web/socket' + (automatic ? '?auto=1' : ''))
+  lastPacket = Date.now()
   let welcomed = false
   ws.onmessage = (e) => {
+    lastPacket = Date.now()
     const m = JSON.parse(e.data)
+    if (m.op === 'error' && !welcomed) {
+      cancelled = true
+      status.textContent = m.text + ' · Подключиться'
+      return
+    }
     if (m.op === 'welcome') {
+      if (state && (state.serverId !== m.serverId || state.me !== m.id)) {
+        files.reset()
+        draft.value = ''
+        restoreCall = false
+        reply = null
+      }
+      attempts = 0
       welcomed = true
       connected(true)
       files.configure(m.storage)
@@ -235,60 +261,111 @@ function connect() {
       }
       display()
       save()
+      if (restoreCall) audio.join()
+      restoreCall = false
+      if ($('sessions').open) send('sessions')
     } else if (welcomed) event(m)
   }
   ws.onclose = (ev) => {
     ws = null
-    audio.leave()
-    files.reset()
+    disconnect(true)
     if (!state) {
       $('error').textContent = 'Не удалось открыть сессию'
       return
     }
     connected(false)
     members()
-    if (ev.code !== 4001) retry = setTimeout(resume, 3500)
-    else {
-      status.textContent = 'Аккаунт открыт на другом устройстве · Вернуться'
-    }
+    if (ev.code === 4001 || cancelled) {
+      cancelled = true
+      restoreCall = false
+      status.textContent = 'Сеанс прерван · Подключиться'
+    } else schedule()
   }
 }
-async function resume() {
-  if (closing || online || ws) return
+function schedule() {
+  if (closing || cancelled || online || !state) return
   clearTimeout(retry)
+  const delay = Math.min(30, 2 ** Math.min(5, attempts++))
+  status.textContent = 'Повторное подключение через ' + delay + ' с · Отменить'
+  retry = setTimeout(() => resume(true), delay * 1000)
+}
+function renew() {
+  if (!refreshRequest) {
+    refreshRequest = fetch('session', { method: 'PUT', signal: AbortSignal.timeout(12000) })
+      .finally(() => { refreshRequest = null })
+  }
+  return refreshRequest
+}
+async function resume(automatic = true) {
+  if (closing || cancelled || online || ws || pending) return
+  const id = reconnectId
+  pending = true
+  clearTimeout(retry)
+  if (state) status.textContent = 'Подключение… · Отменить'
   try {
     if (localStorage.signedOut) {
       await fetch('session', { method: 'DELETE' })
       return
     }
-    const r = await fetch('session', { method: 'PUT' })
+    const r = await renew()
+    if (id !== reconnectId || cancelled || closing) return
     if (r.ok) {
-      connect()
+      connect(automatic)
       return
     }
     if (r.status === 401) {
       if (state) await logout(true)
       return
     }
-  } catch {}
-  if (state) {
-    connected(false)
-    retry = setTimeout(resume, 5000)
+  } catch {} finally {
+    if (id === reconnectId) pending = false
+  }
+  if (id === reconnectId) schedule()
+}
+status.onclick = () => {
+  if (cancelled) {
+    cancelled = false
+    attempts = 0
+    resume(false)
+  } else {
+    cancelled = true
+    disconnect(true)
+    restoreCall = false
+    status.textContent = 'Подключиться снова'
   }
 }
-status.onclick = () => resume()
 window.addEventListener('online', () => resume())
 window.addEventListener('offline', () => {
   if (state) {
-    disconnect()
+    disconnect(true)
     connected(false)
     members()
+    schedule()
   }
 })
+setInterval(async () => {
+  if (!online || closing) return
+  const id = reconnectId
+  try {
+    const r = await renew()
+    if (id === reconnectId && r.status === 401) await logout(true)
+  } catch {}
+}, 60000)
+setInterval(() => {
+  if (ws && Date.now() - lastPacket > 45000) {
+    disconnect(true)
+    connected(false)
+    schedule()
+  }
+}, 5000)
+$('sessions').ontoggle = () => {
+  $('sessionRows').replaceChildren()
+  if ($('sessions').open) send('sessions')
+}
 window.addEventListener('pagehide', () => {
   if (state && !closing) {
     cache.save(state)
-    disconnect()
+    disconnect(true)
   }
 })
 window.addEventListener('pageshow', (e) => {
@@ -617,6 +694,21 @@ $('avatar').onchange = async (e) => {
 $('attach').onclick = () => $('file').click()
 function event(m) {
   switch (m.op) {
+    case 'sessions': {
+      const devices = $('sessionRows')
+      devices.replaceChildren()
+      for (const item of m.items) {
+        const name = (item.browser ? 'Браузер' : 'Windows') + ' · ' + item.id.slice(0, 6)
+        const row = el('p', '', name + (item.current ? ' · текущая' : '') + ' · ' + new Date(item.used).toLocaleString())
+        if (!item.current) {
+          const button = el('button', 'danger', 'Завершить')
+          button.onclick = () => send('revoke', { target: item.id })
+          row.append(button)
+        }
+        devices.append(row)
+      }
+      return
+    }
     case 'rtc':
       audio.handle(m)
       return
@@ -703,6 +795,9 @@ function event(m) {
       logout()
       return
     case 'profileResult':
+      if (m.action === 'password' && m.ok) return logout()
+      info(m.text)
+      return
     case 'error':
       info(m.text)
       return

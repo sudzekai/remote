@@ -176,6 +176,32 @@ ApplicationWindow {
         focusFeed=key;setVideoFull(true)
     }
     CameraDialog { id: camDialog }
+    property var resumeState:null
+    property int retryAttempt:0
+    property int retrySeconds:0
+    property var sessionRows:[]
+    function restoreVoice(){
+        const previous=resumeState
+        if(!previous)return
+        resumeState=null
+        reconnectDialog.close()
+        if(!previous.joined||voiceLocked)return
+        joined=hub.join(true,previous.deaf)
+        if(!joined)return
+        deaf=previous.deaf
+        if(!deaf)updateMic(previous.mic)
+        restoreView(previous)
+    }
+    function restoreView(previous){
+        voiceSpace=previous.view
+        showCamera=previous.cameras
+        if(people.some(p=>p.id===previous.focused&&p.voice))focused=previous.focused
+        if(feeds.includes(previous.feed)){
+            focusFeed=previous.feed
+            if(previous.full)setVideoFull(true)
+        }
+        watchDelay.restart()
+    }
     property bool micOn:false
     property bool ptt:!!hub.sound("ptt",0)
     property bool talking:false
@@ -496,8 +522,7 @@ ApplicationWindow {
         id:roomEvents;target: hub
         function onDisplaysChanged(){displayOptions=hub.displays();voiceOverlay.place()}
         function onMediaFailed(){
-            if(joined)toggleJoin()
-            notice="Не удалось подключиться к медиасерверу WebRTC. Проверьте доступность UDP."
+            if(joined)hub.recoverMedia()
         }
         function onDevicesChanged(out,ok){
             const picker=out?outputPicker:device
@@ -508,7 +533,7 @@ ApplicationWindow {
         }
         function onShortcut(index,down){
             if(index===2){talking=down;return}
-            if(!joined||soundDialog.visible||adminPanel.visible||captureKey>=0)return
+            if(resumeState||!joined||soundDialog.visible||adminPanel.visible||captureKey>=0)return
             if(index===0&&!deaf)toggleMic()
             if(index===1)toggleDeaf()
         }
@@ -520,7 +545,20 @@ ApplicationWindow {
         function onStats(text){metrics=text}
         function onEnded(){presenting=false;metrics=""}
         function onCameraEnded(){cameraOn=false}
+        function onReconnecting(attempt,delay){
+            if(!resumeState){
+                resumeState={joined:joined,mic:micOn,deaf:deaf,view:voiceSpace,focused:focused,
+                             feed:focusFeed,full:videoFull,cameras:showCamera}
+                joined=false;micOn=false;deaf=false;presenting=false;cameraOn=false
+                shareDialog.close();camDialog.close();viewer.close();soundDialog.close()
+                sessionsDialog.close();serverDrawer.close();sending=false;typists=[];ping=-1
+                composer.stopTyping()
+            }
+            retryAttempt=attempt;retrySeconds=delay
+            reconnectDialog.open()
+        }
         function onOffline(why){
+            reconnectDialog.close();sessionsDialog.close();sessionRows=[];resumeState=null;accountRevision++
             toast.hide();replying="";jumped="";followEnd.stop()
             typists=[];composer.stopTyping();joined=false;deaf=false;micOn=false;presenting=false;notice="";shareDialog.close();camDialog.close();cameraOn=false
             win.setVideoFull(false)
@@ -538,6 +576,7 @@ ApplicationWindow {
                 break
             case "limits":
                 clockOffset=m.now-Date.now();serverClock=m.now;limits=m.items
+                if(resumeState)restoreVoice()
                 if(voiceLocked&&joined)toggleJoin()
                 if(screenLocked){shareDialog.close();if(presenting)hub.stopShare()}
                 if(cameraLocked){camDialog.close();if(cameraOn)hub.stopCamera()}
@@ -584,7 +623,9 @@ ApplicationWindow {
                 if(m.action==="deleteSelf"&&!m.ok)deleteDialog.problem=m.text
                 break
             case "serverInfo":persist(m);busy=false;error="Сервер сохранён";break
+            case "sessions":sessionRows=m.items||[];break
             case "welcome":
+                if(m.restored){avatars={};bans=[];people=[];offlineNames=[];limits={};roomBanner="";roomIcon=""}
                 persist(m)
                 busy=false;connected=true;admin=m.admin;creator=!!m.creator;me=m.id;serverName=m.name
                 callStats={};sentCounts={};liveSeconds=0;roomMessages=0
@@ -652,4 +693,48 @@ ApplicationWindow {
     MediaViewer { id: viewer }
     AdminPanel { id: adminPanel }
     SettingsDialog { id: soundDialog }
+    Popup {
+        id:reconnectDialog;modal:true;focus:true;closePolicy:Popup.NoAutoClose
+        anchors.centerIn:Overlay.overlay;width:420;padding:24
+        background:Rectangle {radius:16;color:win.surface;border.color:win.line}
+        Timer {running:reconnectDialog.visible&&retrySeconds>0;interval:1000;repeat:true;onTriggered:retrySeconds--}
+        contentItem:ColumnLayout {
+            spacing:14
+            LabelText {text:"Восстанавливаем соединение";font.bold:true;font.pixelSize:21}
+            LabelText {color:win.dim;text:"Попытка "+retryAttempt+(retrySeconds?" через "+retrySeconds+" с":" · подключение…")}
+            LabelText {visible:!!resumeState?.joined;text:"После подключения вы вернётесь в голосовой канал.";wrapMode:Text.Wrap;Layout.fillWidth:true}
+            RemoteButton {text:"Отменить";Layout.alignment:Qt.AlignRight;onClicked:hub.closeRoom("Переподключение отменено")}
+        }
+    }
+    Popup {
+        id:sessionsDialog;modal:true;focus:true;anchors.centerIn:Overlay.overlay
+        padding:22;width:550;height:Math.min(win.height-50,510)
+        onOpened:{sessionRows=[];hub.send({op:"sessions"})}
+        onClosed:sessionRows=[]
+        background:Rectangle {radius:16;color:win.surface;border.color:win.line}
+        contentItem:ColumnLayout {
+            spacing:12
+            LabelText {text:"Сессии аккаунта";font.pixelSize:22;font.bold:true}
+            LabelText {text:"Указано время входа или последнего обновления доступа.";color:win.dim}
+            ListView {
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:6;model:sessionRows
+                ScrollBar.vertical:ScrollBar {}
+                delegate:Rectangle {
+                    required property var modelData
+                    color:win.input;radius:10;width:ListView.view.width;height:68
+                    RowLayout {
+                        anchors.fill:parent;anchors.margins:12
+                        ColumnLayout {
+                            Layout.fillWidth:true
+                            LabelText {text:(modelData.browser?"Браузер":"Windows")+" · "+modelData.id.slice(0,6)+(modelData.current?" · текущая":"");font.bold:true}
+                            LabelText {text:Qt.formatDateTime(new Date(modelData.used),"dd.MM.yyyy hh:mm")+"   ·   до "+Qt.formatDateTime(new Date(modelData.expires),"dd.MM.yyyy");color:win.dim}
+                        }
+                        RemoteButton {visible:!modelData.current;danger:true;text:"Завершить";onClicked:hub.send({op:"revoke",target:modelData.id})}
+                    }
+                }
+                LabelText {visible:!sessionRows.length;anchors.centerIn:parent;color:win.dim;text:"Загружаем список сессий…"}
+            }
+            RemoteButton {text:"Закрыть";Layout.alignment:Qt.AlignRight;onClicked:sessionsDialog.close()}
+        }
+    }
 }

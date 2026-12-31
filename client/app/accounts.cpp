@@ -39,11 +39,13 @@ QVariantList Bridge::saved() const {
 }
 
 bool Bridge::stored(QString address,QString tls,QString login,QString room) {
-    return !login.isEmpty()&&accounts.contains(accountKey(address,tls,login,room));
+    const auto key=accountKey(address,tls,login,room);
+    return !login.isEmpty()&&accounts.contains("tokens/"+key);
 }
 
 void Bridge::forget(QString address,QString tls,QString login,QString room) {
-    accounts.remove(accountKey(address,tls,login,room));accounts.sync();
+    const auto key=accountKey(address,tls,login,room);
+    accounts.remove("tokens/"+key);accounts.sync();
 }
 
 void Bridge::save(QVariantList servers) {
@@ -53,8 +55,6 @@ void Bridge::save(QVariantList servers) {
 }
 
 void Bridge::passwordChange(QString id,QString old,QString password) {
-    nextPassword.clear();
-    if(id==user&&rememberAccount)nextPassword=protect(password.toUtf8(),currentKey,true);
     send({{"op","password"},{"target",id},{"password",password},{"text",old}});
 }
 
@@ -64,20 +64,30 @@ void Bridge::acceptSession(QJsonObject &obj) {
     auto sid=obj["serverId"].toString();
     if(!sid.isEmpty()&&sid!="legacy")scope+="/"+sid;
     cacheScope=scope+"/"+user; audio.identity(scope,user);
-    const auto previousKey=pendingKey;
-    auto scoped=accountKey(loginAddress,loginTls,loginName,ClientRules::accountScope(sid,obj["name"].toString()));
-    if(scoped!=pendingKey&&!protectedPassword.isEmpty()){
-        auto plain=protect(protectedPassword,pendingKey,false);
-        auto encrypted=plain.isEmpty()?QByteArray():protect(plain,scoped,true);
-        plain.fill(0);
-        if(!encrypted.isEmpty()){protectedPassword=encrypted;pendingKey=scoped;}
-    }
-    if(!pendingKey.isEmpty()){currentKey=pendingKey;
-        if(!rememberAccount)accounts.remove(pendingKey);
-        else if(!protectedPassword.isEmpty())accounts.setValue(pendingKey,protectedPassword);
-        if(previousKey!=pendingKey){accounts.sync();if(accounts.status()==QSettings::NoError)accounts.remove(previousKey);}
+    roomId=sid;
+    currentKey=accountKey(loginAddress,loginTls,loginName,ClientRules::accountScope(sid,obj["name"].toString()));
+    auto pair=obj.take("tokens").toObject();
+    obj["remembered"]=tokens(pair);
+    if(!pendingKey.isEmpty()&&!pair.isEmpty()){
+        if(pendingKey!=currentKey)accounts.remove("tokens/"+pendingKey);
         accounts.sync();
-        obj["remembered"]=rememberAccount&&!protectedPassword.isEmpty()&&accounts.status()==QSettings::NoError;
-        pendingKey.clear();protectedPassword.clear();
     }
+    pendingKey.clear();
+    obj["restored"]=restoring;
+    restoring=false;attempts=0;
+    pump(false);pump(true);
+}
+
+bool Bridge::tokens(QJsonObject pair){
+    if(pair.isEmpty())return false;
+    accessToken=pair["access"].toString();
+    if(pair.contains("refresh"))refreshToken=pair["refresh"].toString();
+    if(accessToken.isEmpty()||refreshToken.isEmpty())return false;
+    renew.start(1000*qBound(1,pair["lifetime"].toInt()-90,510));
+    const auto key="tokens/"+currentKey;
+    if(!rememberAccount){accounts.remove(key);accounts.sync();return false;}
+    auto sealed=protect(refreshToken.toUtf8(),key,true);
+    if(sealed.isEmpty()){accounts.remove(key);accounts.sync();return false;}
+    accounts.setValue(key,sealed);accounts.sync();
+    return accounts.status()==QSettings::NoError;
 }

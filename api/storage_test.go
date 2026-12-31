@@ -89,6 +89,11 @@ func TestMigration(t *testing.T) {
 			s.online[p.id] = p
 			other := &peer{space: second, id: "user", out: make(chan []byte, 20), voice: true}
 			second.online[p.id] = other
+			pair, issued := second.issue(other.id, "", false)
+			if !issued {
+				t.Fatal("second session")
+			}
+			other.sid = tokenID(pair.Access)
 			for _, op := range []string{"closed", "clear", "rename", "setAdmin", "remove"} {
 				p.handle(wire(M{"op": op, "value": true, "name": "bad"}))
 			}

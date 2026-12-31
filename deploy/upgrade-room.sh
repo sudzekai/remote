@@ -19,6 +19,9 @@ rollback() {
 trap rollback EXIT
 systemctl stop remote
 cp -a "$data" "$backup/state"
+cmp "$bin" "$backup/remote-room"
+diff -qr "$data" "$backup/state" >/dev/null
+echo "backup verified $backup"
 mv -f "$bin.next" "$bin"
 systemctl start remote
 expected=$(tr -d '\r\n' < VERSION)

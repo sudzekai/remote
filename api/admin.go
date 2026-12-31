@@ -271,6 +271,7 @@ func (h *catalog) manage(q request) (string, string) {
 		old := u
 		if q.Op == "reset" {
 			u.Hash = string(hash)
+			u.Grants = nil
 		} else {
 			u.Admin = q.Value
 		}

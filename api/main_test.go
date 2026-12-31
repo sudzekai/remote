@@ -63,7 +63,7 @@ func TestRoom(t *testing.T) {
 	}
 	a := connect(*admin, "Owner")
 	defer a.Close()
-	if expect(a, "welcome")["admin"] != true {
+	if welcome := expect(a, "welcome"); welcome["admin"] != true || welcome["tokens"] == nil || welcome["fileToken"] != nil {
 		t.Fatal("role")
 	}
 	b := connect("guest", "Guest")
@@ -133,7 +133,7 @@ func TestVersionGate(t *testing.T) {
 	if !compatible(base+".99") || !compatible(release) {
 		t.Fatal("patch mismatch")
 	}
-	for _, bad := range []string{"", "999999.0.0", strings.Split(release, ".")[0] + ".999999.0", base, base + ".01", release + "-dev"} {
+	for _, bad := range []string{"", "2.10.0", "2.10.1", "2.10.2", "999999.0.0", strings.Split(release, ".")[0] + ".999999.0", base, base + ".01", release + "-dev"} {
 		r := httptest.NewRequest("GET", "/room", nil)
 		r.Header.Set("Upgrade", "remote-v1")
 		r.Header.Set("X-Remote-Version", bad)

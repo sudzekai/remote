@@ -20,7 +20,7 @@ func (p *peer) handle(b []byte) {
 	}
 	if p.browser {
 		switch q.Op {
-		case "nickname", "color", "avatar", "userBanner", "getBanner", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing":
+		case "sessions", "revoke", "nickname", "color", "avatar", "userBanner", "getBanner", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing":
 		case "watch":
 			for _, k := range q.Live {
 				if !strings.HasPrefix(k, "C") {
@@ -31,6 +31,9 @@ func (p *peer) handle(b []byte) {
 		default:
 			return
 		}
+	}
+	if p.sessionAction(q) {
+		return
 	}
 	auditAction(q, s.id, p.id)
 	if p.moderate(q) {

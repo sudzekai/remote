@@ -326,6 +326,7 @@ func (p *peer) manageMember(q request) bool {
 		previous := u
 		u.Banned = q.Op == "ban"
 		if u.Banned {
+			u.Grants = nil
 			u.Admin = false
 		}
 		s.db.Users[q.Target] = u
@@ -336,6 +337,9 @@ func (p *peer) manageMember(q request) bool {
 		}
 	}
 	if t := s.online[q.Target]; t != nil && q.Op != "unban" {
+		if q.Op == "kick" && !s.revokeGrant(q.Target, t.sid) {
+			return false
+		}
 		delete(s.online, q.Target)
 		t.voice = false
 		t.screen = false
