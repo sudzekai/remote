@@ -63,7 +63,7 @@ void Bridge::acceptSession(QJsonObject &obj) {
     auto scope=host+":"+QString::number(portNumber);
     auto sid=obj["serverId"].toString();
     if(!sid.isEmpty()&&sid!="legacy")scope+="/"+sid;
-    cacheScope=scope+"/"+user; audio.identity(scope,user);
+    cacheScope=scope+"/"+user+"/"+obj["uid"].toString(); audio.identity(scope,user);
     roomId=sid;
     currentKey=accountKey(loginAddress,loginTls,loginName,ClientRules::accountScope(sid,obj["name"].toString()));
     auto pair=obj.take("tokens").toObject();
@@ -74,6 +74,7 @@ void Bridge::acceptSession(QJsonObject &obj) {
     }
     pendingKey.clear();
     obj["restored"]=restoring;
+    if(!restoring)restoreQueue();
     restoring=false;attempts=0;
     pump(false);pump(true);
 }

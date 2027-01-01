@@ -3,6 +3,7 @@
 #include <QQmlExpression>
 #include <QEventLoop>
 #include <QMouseEvent>
+#include <QUuid>
 #include <QSslConfiguration>
 #include <QSslSocket>
 
@@ -36,6 +37,18 @@ static bool reconnectTest(Bridge &bridge,int port){
     };
     bridge.login(address,{},{{"op","login"},{"login","user"},{"password","previous"}},true);
     if(!wait([&]{return welcomes==1&&views==1;}))return false;
+    QTemporaryDir fixture;
+    QFile upload(fixture.filePath("chunk-remote-test-"+QUuid::createUuid().toString(QUuid::Id128)+".bin"));
+    if(!upload.open(QIODevice::WriteOnly)||upload.write(QByteArray(4200100,'x'))!=4200100)return false;
+    upload.close();
+    QVariantMap transfer;
+    QObject::connect(&bridge,&Bridge::draftsChanged,&scope,[&](QVariantList jobs){if(!jobs.isEmpty())transfer=jobs.first().toMap();});
+    bridge.attachUrls({QUrl::fromLocalFile(upload.fileName())});
+    if(!wait([&]{return transfer["done"].toLongLong()>=2097152;})){qWarning()<<"chunk upload"<<transfer["error"];return false;}
+    const auto uploadId=transfer["id"].toString();
+    bridge.draftAction(uploadId,"pause");
+    if(transfer["state"]!="paused")return false;
+    bridge.draftAction(uploadId,"resume");
     auto socket=bridge.findChild<QSslSocket*>();
     if(!socket)return false;
     socket->abort();
@@ -43,6 +56,26 @@ static bool reconnectTest(Bridge &bridge,int port){
     bridge.closeRoom({});
     bridge.login(address,{},{{"op","login"},{"login","user"},{"serverId",room}},true);
     if(!wait([&]{return welcomes==3&&views==3;}))return false;
+    if(!wait([&]{return transfer["state"]=="ready"&&transfer["id"]==uploadId;})){qWarning()<<"resume"<<transfer["error"];return false;}
+    QVariantMap published,download;
+    QObject::connect(&bridge,&Bridge::eventData,&scope,[&](QVariantMap data){
+        if(data["op"]=="chat"&&!data["attachments"].toList().isEmpty())published=data["attachments"].toList().first().toMap();
+        if(data["op"]=="batch"&&data["ok"].toBool())bridge.batchResult(true);
+    });
+    QObject::connect(&bridge,&Bridge::downloadChanged,&scope,[&](QString,QVariantMap item){download=item;});
+    bridge.send({{"op","chat"},{"serverId","legacy"},{"files",QVariantList{transfer["key"]}}});
+    if(!wait([&]{return !published.isEmpty();}))return false;
+    received=false;
+    bridge.fetchFile(published,"get");
+    if(!wait([&]{return download["done"].toLongLong()>0;}))return false;
+    bridge.fetchFile(published,"pause");
+    if(download["state"]!="paused")return false;
+    bridge.fetchFile(published,"get");
+    if(!wait([&]{return download["state"]=="ready";})){qWarning()<<"download"<<download["error"];return false;}
+    QFile copy(QUrl(download["url"].toString()).toLocalFile());
+    if(!copy.open(QIODevice::ReadOnly)||copy.readAll()!=QByteArray(4200100,'x'))return false;
+    copy.close();
+    if(QFileInfo(copy).fileName().startsWith("chunk-remote-test-"))copy.remove();
     QTemporaryDir second;
     if(!second.isValid())return false;
     Tray tray2;

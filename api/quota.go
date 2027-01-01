@@ -1,10 +1,7 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"strconv"
@@ -23,8 +20,28 @@ func (s *space) limits() storageLimits {
 func number(v any) int64 { n, _ := strconv.ParseInt(fmt.Sprint(v), 10, 64); return n }
 func (s *space) used() int64 {
 	var total int64
+	seen := map[string][]os.FileInfo{}
 	for _, m := range s.db.History {
 		for _, f := range entries(m) {
+			id, _ := f["file"].(string)
+			digest, _ := f["digest"].(string)
+			if fileKey.MatchString(id) && digest != "" {
+				if info, e := os.Stat(s.root + "files/" + id); e == nil {
+					duplicate := false
+					for _, prev := range seen[digest] {
+						if os.SameFile(prev, info) {
+							duplicate = true
+							break
+						}
+					}
+					if duplicate {
+						continue
+					}
+					seen[digest] = append(seen[digest], info)
+					total += info.Size()
+					continue
+				}
+			}
 			total += number(f["size"])
 		}
 	}
@@ -39,9 +56,16 @@ func (s *space) fits(n int64) bool {
 }
 func (s *space) reserved() int64 {
 	var n int64
+	counted := map[*stagedFile]bool{}
+	for _, u := range s.uploads {
+		counted[u.file] = true
+		n += number(u.file.meta["size"])
+	}
 	for _, p := range s.listeners() {
 		for _, d := range p.drafts {
-			n += number(d.meta["size"])
+			if !counted[d] {
+				n += number(d.meta["size"])
+			}
 		}
 
 	}
@@ -144,6 +168,7 @@ func (h *catalog) expire() {
 			for _, p := range s.listeners() {
 				p.discardExpired(time.Now())
 			}
+			s.expireUploads(time.Now())
 			s.clean(s.limits(), nil, time.Now())
 			s.mu.Unlock()
 		}
@@ -162,30 +187,5 @@ func (s *space) indexFiles() {
 			}
 		}
 	}
-	changed := false
-	for _, m := range s.db.History {
-		id, _ := m["file"].(string)
-		if len(id) != 32 || m["digest"] != nil {
-			continue
-		}
-		if _, err := hex.DecodeString(id); err != nil {
-			continue
-		}
-		f, e := os.Open(s.root + "files/" + id)
-		if e != nil {
-			continue
-		}
-		hash := sha256.New()
-		n, e := io.Copy(hash, f)
-		f.Close()
-		if e == nil {
-			m["digest"] = hex.EncodeToString(hash.Sum(nil))
-			m["size"] = n
-			m["imported"] = time.Now().UnixMilli()
-			changed = true
-		}
-	}
-	if changed {
-		s.save()
-	}
+	s.compactFiles()
 }

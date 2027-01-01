@@ -325,6 +325,10 @@ Rectangle {
                         visible:!card.movie&&!card.picture;text:card.job.name||"";font.pixelSize:11;elide:Text.ElideMiddle}
                     RemoteButton {visible:card.picture;anchors.bottom:parent.bottom;width:parent.width;height:24;padding:1;enabled:card.job.state!=="preparing"
                         symbol:card.job.original?"":"\uf633";text:card.job.original?"Оригинал":"Сжать";onClicked:hub.draftAction(card.job.id,"toggle")}
+                    ToolIcon {anchors.left:parent.left;visible:["active","queued","waiting","paused"].includes(card.job.state)
+                        readonly property bool paused:card.job.state==="paused"
+                        glyph:paused?"\uf4f4":"\uf4c3";hint:paused?"Продолжить":"Приостановить";implicitWidth:26;implicitHeight:26
+                        onClicked:hub.draftAction(card.job.id,paused?"resume":"pause")}
                     ToolIcon {anchors.centerIn:parent;visible:card.job.state==="error";hint:card.job.error||"Повторить";glyph:"\uf130";onClicked:hub.draftAction(card.job.id,"retry")}
                     ToolIcon {anchors.right:parent.right;glyph:"\uf659";hint:"Убрать";implicitWidth:26;implicitHeight:26;onClicked:hub.draftAction(card.job.id,"remove")}
                 }

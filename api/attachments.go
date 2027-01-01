@@ -42,12 +42,20 @@ func entries(m M) []M {
 }
 func (p *peer) discard(key string) {
 	if f := p.drafts[key]; f != nil {
+		if u := p.uploads[p.id+"/"+key]; u != nil && u.file == f {
+			p.dropUpload(p.id + "/" + key)
+			return
+		}
 		delete(p.drafts, key)
 		os.Remove(p.root + "files/" + f.meta["file"].(string) + ".part")
 	}
 }
 func (p *peer) discardExpired(now time.Time) {
 	for k, d := range p.drafts {
+		if now.IsZero() && p.uploads[p.id+"/"+k] != nil {
+			delete(p.drafts, k)
+			continue
+		}
 		if now.IsZero() || d.expires.Before(now) {
 			p.discard(k)
 		}
@@ -78,6 +86,7 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	if r.Method == "DELETE" {
+		p.dropUpload(p.id + "/" + id)
 		p.discard(id)
 		w.WriteHeader(204)
 		return
@@ -123,7 +132,7 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 	name, e := url.PathUnescape(r.Header.Get("X-File-Name"))
 	size := r.ContentLength
 	kind := r.Header.Get("X-File-Kind")
-	if e != nil || len(name) > 512 || strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\:\r\n\x00") || size < 1 {
+	if e != nil || len(name) > 512 || strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\:\r\n\x00") || (size < 1 && r.Header.Get("X-Upload-Length") == "") {
 		http.Error(w, "Недопустимый файл", 400)
 		return
 	}
@@ -135,6 +144,10 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	if !strings.Contains(formats[kind], "|"+ext+"|") {
 		kind = "file"
+	}
+	if r.Header.Get("X-Upload-Length") != "" {
+		p.uploadChunk(w, r, id, name, kind)
+		return
 	}
 	if !p.fits(size) {
 		http.Error(w, "Превышен размер файла или квота сервера", 413)
@@ -203,6 +216,7 @@ func (p *peer) publishFiles(m M, keys []string) bool {
 		}
 		moved = append(moved, path)
 	}
+	p.shareFiles(files)
 	m["attachments"] = files
 	if !p.post(m) {
 		for _, path := range moved {
@@ -211,6 +225,7 @@ func (p *peer) publishFiles(m M, keys []string) bool {
 		return false
 	}
 	for _, k := range keys {
+		delete(p.uploads, p.id+"/"+k)
 		delete(p.drafts, k)
 	}
 	return true

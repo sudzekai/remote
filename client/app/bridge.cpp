@@ -1,7 +1,7 @@
 #include "bridge.h"
 #include "crashes.h"
 
-Bridge::~Bridge() {cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
+Bridge::~Bridge() {preparation.waitForDone();cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
 
 qint64 Bridge::monotonicMs() const { return GetTickCount64(); }
 

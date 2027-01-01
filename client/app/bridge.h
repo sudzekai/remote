@@ -52,7 +52,11 @@ class Bridge : public QObject {
         bool original=false,down=false;
         qint64 size=0,done=0;
         QPointer<QNetworkReply> reply;
-        std::unique_ptr<QTemporaryFile> sink;
+        std::unique_ptr<QFile> sink;
+        QString partial;
+        qint64 stamp=0;
+        bool probe=false;
+        int retries=0;
         QElapsedTimer lastUpdate;
         QCryptographicHash hash{QCryptographicHash::Sha256};
         QVariantMap data()const{
@@ -77,7 +81,14 @@ class Bridge : public QObject {
     void drain(Job j);
     void finishDownload(Job j);
     void pump(bool down);
-    void prepare(Job j,QImage clipboard={});
+    void prepare(Job j,QImage clipboard={},bool resume=false);
+    QByteArray lastQueue;
+    bool loadingQueue=false;
+    QString queueKey() const;
+    QString queueFolder() const;
+    void saveQueue();
+    void restoreQueue();
+    void pauseJob(Job j);
     void attach(QString path,QImage img={});
 
     QTimer keyPoll;

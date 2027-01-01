@@ -18,6 +18,7 @@ import (
 )
 
 type space struct {
+	uploads      map[string]*partialUpload
 	iconPreview  string
 	clients      map[*peer]bool
 	unified      bool

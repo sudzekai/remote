@@ -11,7 +11,7 @@ Rectangle {
     readonly property bool missing:!!file.removed||job.state==="removed"
     readonly property bool ready:job.state==="ready"
     readonly property bool visual:media(file)&&!missing
-    readonly property bool active:job.state==="queued"||job.state==="active"
+    readonly property bool active:job.state==="queued"||job.state==="active"||job.state==="waiting"
     radius:12;color:tint
     LabelText {visible:tile.missing;anchors.centerIn:parent;text:"Вложение удалено";color:win.dim}
     readonly property real ratio:poster.implicitHeight>0&&poster.implicitWidth>0?poster.implicitWidth/poster.implicitHeight:16/9
@@ -28,7 +28,7 @@ Rectangle {
         x:tile.visual?(parent.width-width)/2:8;anchors.verticalCenter:parent.verticalCenter;kind:tile.file.kind;filename:tile.file.filename||"";job:tile.job}
     MouseArea {anchors.fill:parent;enabled:!tile.missing;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
         onClicked:mouse=>{
-            if(!tile.ready)hub.fetchFile(tile.file,tile.active?"cancel":"get")
+            if(!tile.ready)hub.fetchFile(tile.file,tile.active?"pause":"get")
             else if(mouse.button===Qt.RightButton)mediaMenu.at(tile.file,mapToItem(Overlay.overlay,mouse.x,mouse.y))
             else if(tile.visual)viewer.show(tile.gallery,tile.place)
             else hub.fetchFile(tile.file,"open")
@@ -43,7 +43,7 @@ Rectangle {
                 Item {Layout.fillWidth:true}
             }
             LabelText {visible:!tile.ready;Layout.fillWidth:true;color:tile.job.error?negative:win.dim;font.pixelSize:12
-                text:tile.active?bytes(tile.job.done)+" / "+bytes(tile.file.size)+" · "+Math.floor(tile.job.done*100/tile.file.size)+"%":tile.job.error?"Повторить · "+tile.job.error:"Скачать"}
+                text:tile.active?bytes(tile.job.done)+" / "+bytes(tile.file.size)+" · "+Math.floor(tile.job.done*100/tile.file.size)+"%":tile.job.state==="paused"?"Продолжить · "+bytes(tile.job.done):tile.job.error?"Повторить · "+tile.job.error:"Скачать"}
             Loader {active:tile.file.kind==="audio"&&tile.ready;Layout.fillWidth:true
                 sourceComponent:RowLayout {
                     MediaPlayer {id:song;source:tile.job.url||"";audioOutput:AudioOutput {volume:master.value/100}}
@@ -52,7 +52,10 @@ Rectangle {
                 }
             }
         }
-        ToolIcon {visible:tile.active&&(!tile.visual||tile.width>185);glyph:"\uf659";hint:"Отменить скачивание";onClicked:hub.fetchFile(tile.file,"cancel")}
+        ToolIcon {visible:(tile.active||tile.job.state==="paused")&&tile.width>185
+            hint:tile.active?"Приостановить":"Продолжить";glyph:tile.active?"\uf4c3":"\uf4f4"
+            onClicked:hub.fetchFile(tile.file,tile.active?"pause":"get")}
+        ToolIcon {visible:(tile.active||tile.job.state==="paused"||tile.job.state==="error");glyph:"\uf659";hint:"Отменить скачивание";onClicked:hub.fetchFile(tile.file,"cancel")}
         ToolIcon {visible:tile.ready&&!tile.visual;glyph:"\uf3d8";hint:"Открыть папку";onClicked:hub.openDownloads()}
     }
 }

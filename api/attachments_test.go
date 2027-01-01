@@ -53,8 +53,8 @@ func TestAttachmentBatch(t *testing.T) {
 		t.Fatal("invalid batch")
 	}
 	p.handle(wire(M{"op": "chat", "files": keys[:4], "text": "caption"}))
-	if len(s.db.History) != 1 || len(p.drafts) != 0 || s.used() != 16 {
-		t.Fatal("commit")
+	if len(s.db.History) != 1 || len(p.drafts) != 0 || s.used() != 4 {
+		t.Fatal("commit", len(s.db.History), len(p.drafts), s.used())
 	}
 	var m M
 	if json.Unmarshal(wire(s.db.History[0]), &m) != nil || len(entries(m)) != 4 || m["text"] != "caption" {
@@ -65,7 +65,7 @@ func TestAttachmentBatch(t *testing.T) {
 		t.Fatal("range")
 	}
 	s.clean(s.limits(), []string{id}, time.Now())
-	if entries(s.db.History[0])[2]["removed"] != true || s.used() != 12 || s.db.History[0]["text"] != "caption" {
+	if entries(s.db.History[0])[2]["removed"] != true || s.used() != 4 || s.db.History[0]["text"] != "caption" {
 		t.Fatal("partial removal")
 	}
 	req("GET", id, "", 404)
