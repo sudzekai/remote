@@ -225,8 +225,14 @@ int main(int argc, char **argv) {
         if(round%10==0)engine.collectGarbage();
     }
     check("connected=true; me='alice'; refreshRooms({op:'welcome',uid:'test',profile:{name:'Alice'},rooms:[{id:'one',name:'First?',unread:0},{id:'two',name:'Second',unread:2}]});pendingView==='one'");
+    check("roomSkeleton.item && roomSkeleton.visible && !stage.visible");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("skeleton.png");
     check("applyRoom({serverId:'one',name:'First?',admin:true,history:[]});composer.text='draft';activeId==='one'");
+    check("viewRoom('two');pendingView==='two'");
     check("applyRoom({serverId:'two',name:'Second',history:[]});composer.text===''");
+    check("viewRoom('one');pendingView==='one'");
+    check("roomSkeleton.item && roomSkeleton.visible && !stage.visible");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("skeleton.png");
     check("applyRoom({serverId:'one',name:'First?',admin:true,history:[]});composer.text==='draft'");
     check("stage.width>300 && stage.visible");
     auto list=window->findChild<QQuickItem*>("userServerList");
@@ -253,6 +259,7 @@ int main(int argc, char **argv) {
     mouseAt(QEvent::MouseButtonPress,-27,126);
     mouseAt(QEvent::MouseButtonRelease,-27,126);
     check("joinPanel.visible && !remoteMenu.visible");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("join.png");
     check("joinPanel.close();adminPanel.open();adminPanel.linked=true;adminPanel.rooms=rooms;adminPanel.selectedId='one';adminPanel.page===2");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("admin301.png");
     check("adminPanel.close();adminPanel.linked=false;!adminPanel.visible");
@@ -260,6 +267,7 @@ int main(int argc, char **argv) {
     check("openProfile('');mini.visible");
     check("mini.close();soundDialog.serverSettings();soundDialog.serverMode");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("style3.png");
+    check("soundDialog.close();admin=false;soundDialog.serverSettings();soundDialog.serverTabs.length===1 && soundDialog.tab==='Уведомления'");
     check("soundDialog.close();hub.closeRoom('');!connected");
     check("removeServer(0); servers.length===0 && hub.saved().length===0");
     return failed ? 1 : 0;

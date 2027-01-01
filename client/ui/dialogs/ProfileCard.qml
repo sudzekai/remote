@@ -9,7 +9,6 @@ Popup {
     anchors.centerIn:parent;width:Math.min(372,win.width-24)
     onClosed:{uid="";cover=""}
     property string uid:""
-    readonly property var currentRoom:win.rooms.find(r=>r.id===win.activeId)||({})
     property string cover:""
     readonly property var user:uid===win.me&&win.accountUid?win.accountProfile:win.profiles[uid]||({})
     readonly property bool personal:uid!==""
@@ -44,21 +43,7 @@ Popup {
                 StatLine {visible:mini.personal;caption:"Последний онлайн";value:mini.user.away?win.memberDate(mini.user.lastSeen,true):"Сейчас"}
             }
         }
-        RemoteButton {visible:!mini.personal&&win.admin;text:"Настройки сервера";Layout.fillWidth:true;onClicked:{mini.close();soundDialog.serverSettings()}}
-        RowLayout {
-            visible:!mini.personal
-            LabelText {text:"Уведомления"}
-            Picker {Layout.fillWidth:true;model:["Как в приложении","Выкл.","Упоминания","Все"];currentIndex:mini.currentRoom.alerts||0
-                onActivated:hub.send({op:"notifySettings",alerts:currentIndex,channelAlerts:mini.currentRoom.channelAlerts||0})}
-        }
-        RowLayout {
-            visible:!mini.personal
-            LabelText {text:win.chatTitle(win.activeId);Layout.maximumWidth:148}
-            Picker {Layout.fillWidth:true;model:["Как на сервере","Выкл.","Упоминания","Все"];currentIndex:mini.currentRoom.channelAlerts||0
-                onActivated:hub.send({op:"notifySettings",alerts:mini.currentRoom.alerts||0,channelAlerts:currentIndex})}
-        }
-        RemoteButton {visible:!mini.personal;readonly property bool silent:(mini.currentRoom.mutedUntil||0)>Date.now()
-            text:silent?"Включить уведомления":"Без уведомлений на час";Layout.fillWidth:true;onClicked:{hub.send({op:"silence",seconds:silent?0:3600});mini.close()}}
+        RemoteButton {visible:!mini.personal;text:"Настройки сервера";Layout.fillWidth:true;onClicked:{mini.close();soundDialog.serverSettings()}}
         RemoteButton {visible:!mini.personal&&!win.creator;text:"Покинуть сервер";danger:true;Layout.fillWidth:true;onClicked:{mini.close();serverPrompt.showFor(false)}}
         RemoteButton {highContrast:true;text:"Закрыть";Layout.fillWidth:true;onClicked:mini.close()}
     }

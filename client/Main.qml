@@ -66,10 +66,11 @@ ApplicationWindow {
     property var callLimits:({})
     property var workspace:({})
     property string pendingView:""
+    onPendingViewChanged:{if(pendingView)viewDeadline.restart();else viewDeadline.stop()}
+    Timer {id:viewDeadline;interval:20000;onTriggered:{pendingView="";profileAfterView="";targetMessage="";notice="Сервер не ответил. Выберите его ещё раз."}}
     property string profileAfterView:""
     property var roomColors:({})
     property string targetMessage:""
-    property bool jumpCall:false
     property string accountUid:""
     function chatTitle(id){return rooms.find(r=>r.id===id)?.chatName||"Общий чат"}
     function voiceTitle(id){return rooms.find(r=>r.id===id)?.voiceName||"Голосовой чат"}
@@ -82,10 +83,6 @@ ApplicationWindow {
         }
         pendingView=id;targetMessage=mid
         hub.send({op:"view",serverId:id})
-    }
-    function showCall(){
-        if(activeId===voiceId)openVoice()
-        else {jumpCall=true;viewRoom(voiceId)}
     }
     function refreshRooms(m){
         const pref=hub.roomPrefs(m.uid)
@@ -126,7 +123,6 @@ ApplicationWindow {
                 followEnd.stop();messages.forceLayout()
                 messages.contentY=messages.originY+workspace[activeId].y
             }
-            if(jumpCall){jumpCall=false;openVoice()}
             if(profileAfterView===activeId){profileAfterView="";openProfile("")}
         })
     }
@@ -180,16 +176,30 @@ ApplicationWindow {
         return activeId!==m.serverId
     }
     onActiveChanged:if(active&&connected&&activeId&&!voiceSpace)hub.send({op:"read"})
-    Dialog {
-        id:joinPanel;modal:true;anchors.centerIn:Overlay.overlay;width:400;title:"Присоединиться к серверу"
-        background:Rectangle {color:surface;radius:16;border.color:line}
-        ColumnLayout {
-            width:parent.width
-            Field {id:joinCode;placeholderText:"Код приглашения";Layout.fillWidth:true}
-            RemoteButton {text:"Вступить";enabled:!!joinCode.text;onClicked:{hub.send({op:"join",code:joinCode.text});joinCode.clear();joinPanel.close()}}
-            LabelText {text:"Открытые серверы";font.bold:true}
+    Popup {
+        id:joinPanel;parent:Overlay.overlay;modal:true;focus:true;anchors.centerIn:parent
+        width:440;padding:22
+        onOpened:joinCode.forceActiveFocus()
+        onClosed:joinCode.clear()
+        function submit(){
+            if(!joinCode.text.trim())return
+            hub.send({op:"join",code:joinCode.text.trim()})
+            close()
+        }
+        background:Rectangle {color:win.surface;radius:18;border.color:win.line}
+        contentItem:ColumnLayout {
+            spacing:14
+            LabelText {text:"Вступить на сервер";font.bold:true;font.pixelSize:21}
+            Field {id:joinCode;placeholderText:"Код приглашения";Layout.fillWidth:true;onAccepted:joinPanel.submit()}
+            RowLayout {
+                Layout.fillWidth:true
+                RemoteButton {text:"Отмена";Layout.fillWidth:true;onClicked:joinPanel.close()}
+                RemoteButton {text:"Вступить";main:true;Layout.fillWidth:true;enabled:!!joinCode.text.trim();onClicked:joinPanel.submit()}
+            }
+            Rectangle {visible:catalogue.length>0;Layout.fillWidth:true;implicitHeight:1;color:win.line}
+            LabelText {visible:catalogue.length>0;text:"Открытые серверы";font.bold:true}
             ListView {
-                Layout.fillWidth:true;Layout.preferredHeight:Math.min(count*48,300);model:catalogue;clip:true
+                visible:count>0;Layout.fillWidth:true;Layout.preferredHeight:Math.min(count*48,288);model:catalogue;clip:true;spacing:9
                 delegate:RemoteButton {text:modelData.name;width:ListView.view.width;onClicked:{hub.send({op:"join",serverId:modelData.id});joinPanel.close()}}
             }
         }
@@ -793,7 +803,7 @@ ApplicationWindow {
                 offlineNames=m.offlineMembers||[]
                 const self=people.find(p=>p.id===me)
                 admin=creator||!!self?.admin
-                if(!admin){if(soundDialog.tab==="Модерация")soundDialog.tab="Звук";memberMenu.close();bans=[]}
+                if(!admin){if(soundDialog.serverMode)soundDialog.tab="Уведомления";memberMenu.close();bans=[]}
                 serverName=m.name
                 registration=m.mode
                 if(!admin)issuedCode=""
@@ -829,7 +839,7 @@ ApplicationWindow {
             id:serverRail
             onVisibleChanged:if(!visible&&remoteMenu)remoteMenu.close()
             visible:!expanded&&!!accountUid
-            entries:win.rooms;colors:win.roomColors;selectedRoom:win.activeId;icons:win.roomIcons
+            entries:win.rooms;colors:win.roomColors;selectedRoom:win.pendingView||win.activeId;icons:win.roomIcons
             onActivate:id=>{remoteMenu.close();win.viewRoom(id)}
             onProfile:id=>{
                 remoteMenu.close()
@@ -840,15 +850,55 @@ ApplicationWindow {
             onReordered:items=>{rooms=items;hub.storeRooms(accountUid,activeId,items.map(r=>r.id))}
         }
         ColumnLayout {
-            visible:!!accountUid&&!activeId;Layout.fillWidth:true;Layout.fillHeight:true
+            visible:!!accountUid&&!activeId&&!pendingView;Layout.fillWidth:true;Layout.fillHeight:true
             Item {Layout.fillHeight:true}
-            LabelText {text:pendingView?"Открываем сервер…":"Вы пока не состоите ни на одном сервере";font.pixelSize:21;Layout.alignment:Qt.AlignHCenter}
+            LabelText {text:"Вы пока не состоите ни на одном сервере";font.pixelSize:21;Layout.alignment:Qt.AlignHCenter}
             RemoteButton {visible:!pendingView;text:"Найти сервер";Layout.alignment:Qt.AlignHCenter;onClicked:joinPanel.open()}
             Item {Layout.fillHeight:true}
         }
-        VoicePanel { id: voicePanel;visible:!expanded&&(!accountUid||!!activeId) }
-        RoomPage { id: stage;Layout.minimumWidth:280;Layout.preferredWidth:600;visible:!accountUid||!!activeId }
-        MembersPanel { id: membersPanel;visible:!expanded&&(!accountUid||!!activeId) }
+        Loader {
+            id:roomSkeleton;active:!!win.pendingView;visible:active
+            Layout.fillWidth:true;Layout.fillHeight:true
+            sourceComponent:RowLayout {
+                spacing:12
+                Repeater {
+                    model:3
+                    Rectangle {
+                        id:column
+                        required property int index
+                        Layout.fillHeight:true;Layout.fillWidth:index===1
+                        Layout.preferredWidth:index===1?450:238
+                        color:win.surface;radius:16;clip:true
+                        Column {
+                            x:16;y:16;width:parent.width-32;spacing:21
+                            opacity:0.65
+                            SequentialAnimation on opacity {
+                                running:roomSkeleton.visible;loops:Animation.Infinite
+                                NumberAnimation {to:0.42;duration:650}
+                                NumberAnimation {to:1;duration:650}
+                            }
+                            Rectangle {width:parent.width;height:column.index===0?108:39;radius:11;color:win.hover}
+                            Repeater {
+                                model:Math.ceil(win.height/65)
+                                Row {
+                                    required property int index
+                                    width:parent.width;spacing:12
+                                    Rectangle {width:36;height:36;radius:10;color:win.hover}
+                                    Column {
+                                        width:parent.width-48;spacing:9
+                                        Rectangle {width:parent.width*0.43;height:12;radius:6;color:win.hover}
+                                        Rectangle {width:parent.width*(0.6+0.12*(parent.parent.index%4));height:10;radius:5;color:win.hover}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        VoicePanel { id: voicePanel;visible:!pendingView&&!expanded&&(!accountUid||!!activeId) }
+        RoomPage { id: stage;Layout.minimumWidth:280;Layout.preferredWidth:600;visible:!pendingView&&(!accountUid||!!activeId) }
+        MembersPanel { id: membersPanel;visible:!pendingView&&!expanded&&(!accountUid||!!activeId) }
     }
     Popup {
         id:remoteMenu;parent:serverRail;focus:true;padding:8;width:222

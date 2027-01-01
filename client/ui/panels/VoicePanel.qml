@@ -76,16 +76,9 @@ Rectangle {
             LabelText {text:clockText(callDuration);color:positive;font.pixelSize:13}
         }
         Rectangle {
-            Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?184:62;color:input;radius:13;border.color:line
+            Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?151:62;color:input;radius:13;border.color:line
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:9;spacing:7
-                Button {
-                    visible:joined;Layout.fillWidth:true;implicitHeight:26
-                    background:Rectangle {radius:8;color:parent.hovered?win.tint:"transparent"}
-                    contentItem:LabelText {text:win.roomTitle(win.voiceId)+"  ·  "+win.voiceTitle(win.voiceId);color:win.positive;elide:Text.ElideRight;font.pixelSize:13;font.bold:true}
-                    onClicked:win.showCall()
-                    ToolTip.visible:hovered;ToolTip.text:"Вернуться к звонку"
-                }
                 RowLayout {
                     visible:win.joined;Layout.fillWidth:true;spacing:8
                     Rectangle {

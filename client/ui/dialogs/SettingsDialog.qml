@@ -11,6 +11,8 @@ Popup {
     anchors.centerIn:Overlay.overlay;modal:true;width:770;height:Math.min(win.height-28,670);padding:20
     property string tab:"Звук"
     property bool serverMode:false
+    readonly property var currentRoom:win.rooms.find(r=>r.id===win.activeId)||({})
+    readonly property var serverTabs:win.admin?["Уведомления","Сервер","Модерация"]:["Уведомления"]
     property int previewColor:0
     property int previewBanner:0
     property string previewLogo:""
@@ -19,7 +21,7 @@ Popup {
     property bool logoDirty:false
     property bool coverDirty:false
     function serverSettings(){
-        serverMode=true;tab="Сервер";editRoom.text=serverName;editTextChannel.text=win.chatTitle(win.activeId);editVoiceChannel.text=win.voiceTitle(win.activeId)
+        serverMode=true;tab=win.admin?"Сервер":"Уведомления";editRoom.text=serverName;editTextChannel.text=win.chatTitle(win.activeId);editVoiceChannel.text=win.voiceTitle(win.activeId)
         previewColor=win.roomColor;previewBanner=win.bannerColor
         previewLogo=roomIcon;previewCover=roomBanner;logoDirty=false;coverDirty=false
         open()
@@ -61,7 +63,7 @@ Popup {
             id:settingsNav;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:176;spacing:7
             LabelText {text:"Настройки";font.bold:true;font.pixelSize:22;Layout.bottomMargin:12}
             Repeater {
-                model:serverMode?["Сервер","Модерация"]:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление","Загрузки"]:["Звук","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление"]
+                model:serverMode?soundDialog.serverTabs:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление","Загрузки"]:["Звук","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление"]
                 RemoteButton {text:modelData;Layout.fillWidth:true;main:soundDialog.tab===text;onClicked:soundDialog.tab=text}
             }
             Item {Layout.fillHeight:true}
@@ -329,7 +331,26 @@ Popup {
             }
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
-                visible:soundDialog.tab==="Уведомления";spacing:9
+                visible:serverMode&&soundDialog.tab==="Уведомления";spacing:14
+                LabelText {text:win.serverName;Layout.fillWidth:true;font.bold:true;elide:Text.ElideRight}
+        RowLayout {
+            Layout.fillWidth:true
+            LabelText {text:"Уведомления"}
+            Picker {Layout.fillWidth:true;model:["Как в приложении","Выкл.","Упоминания","Все"];currentIndex:soundDialog.currentRoom.alerts||0
+                onActivated:hub.send({op:"notifySettings",alerts:currentIndex,channelAlerts:soundDialog.currentRoom.channelAlerts||0})}
+        }
+        RowLayout {
+            Layout.fillWidth:true
+            LabelText {text:win.chatTitle(win.activeId);Layout.maximumWidth:148}
+            Picker {Layout.fillWidth:true;model:["Как на сервере","Выкл.","Упоминания","Все"];currentIndex:soundDialog.currentRoom.channelAlerts||0
+                onActivated:hub.send({op:"notifySettings",alerts:soundDialog.currentRoom.alerts||0,channelAlerts:currentIndex})}
+        }
+        RemoteButton {readonly property bool silent:(soundDialog.currentRoom.mutedUntil||0)>Date.now()
+            text:silent?"Включить уведомления":"Без уведомлений на час";Layout.fillWidth:true;onClicked:{hub.send({op:"silence",seconds:silent?0:3600})}}
+            }
+            ColumnLayout {
+                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
+                visible:!serverMode&&soundDialog.tab==="Уведомления";spacing:9
                 LabelText {text:"Всплывающие уведомления Remote";font.bold:true}
                 Picker {Layout.fillWidth:true;model:["Отключены","Только упоминания","Все сообщения"];currentIndex:alerts;onActivated:{alerts=currentIndex;hub.notifications(currentIndex);toast.hide()}}
                 LabelText {text:"Положение на экране";color:win.dim}
@@ -402,7 +423,7 @@ Popup {
             }
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
-                visible:admin&&soundDialog.tab==="Модерация";spacing:9
+                visible:serverMode&&admin&&soundDialog.tab==="Модерация";spacing:9
                 Layout.fillHeight:true
                 LabelText {text:"Доступ · "+modeNames[modeKeys.indexOf(registration)];color:win.dim}
                 RowLayout {

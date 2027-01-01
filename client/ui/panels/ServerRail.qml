@@ -48,7 +48,7 @@ ColumnLayout {
     ListView {
         id:list;objectName:rail.managing?"adminServerList":"userServerList"
         Layout.fillHeight:true;Layout.fillWidth:true
-        clip:true;model:rail.entries;spacing:6
+        topMargin:4;bottomMargin:4;clip:true;model:rail.entries;spacing:6
         property int destination:-1
         property real pointer:0
         property string draggingId:""
@@ -60,7 +60,7 @@ ColumnLayout {
             onTriggered:{
                 const step=list.pointer<22?-8:list.pointer>list.height-22?8:0
                 if(step){
-                    list.contentY=Math.max(list.originY,Math.min(list.originY+list.contentHeight-list.height,list.contentY+step))
+                    list.contentY=Math.max(list.originY-list.topMargin,Math.min(list.originY+list.contentHeight+list.bottomMargin-list.height,list.contentY+step))
                     list.locate()
                 }
             }
