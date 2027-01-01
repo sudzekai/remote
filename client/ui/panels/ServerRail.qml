@@ -15,7 +15,7 @@ ColumnLayout {
     signal menuRequested()
     signal createRequested()
     signal reordered(var items)
-    readonly property int side:40
+    readonly property int side:36+win.density*4
     Layout.preferredWidth:side+10
     Layout.maximumWidth:side+10
     Layout.fillHeight:true
@@ -48,7 +48,7 @@ ColumnLayout {
     ListView {
         id:list;objectName:rail.managing?"adminServerList":"userServerList"
         Layout.fillHeight:true;Layout.fillWidth:true
-        topMargin:4;bottomMargin:4;clip:true;model:rail.entries;spacing:6
+        topMargin:4;bottomMargin:4;clip:true;model:rail.entries;spacing:4+win.density*2
         property int destination:-1
         property real pointer:0
         property string draggingId:""

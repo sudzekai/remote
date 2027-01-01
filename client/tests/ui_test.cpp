@@ -267,6 +267,10 @@ int main(int argc, char **argv) {
     check("openProfile('');mini.visible");
     check("mini.close();soundDialog.serverSettings();soundDialog.serverMode");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("style3.png");
+    check("soundDialog.close();soundDialog.tab='Оформление';soundDialog.open();density=0;serverRail.side===36 && gap===8");
+    check("density=2;serverRail.side===44 && gap===16");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("density.png");
+    check("density=1;serverRail.side===40");
     check("soundDialog.close();admin=false;soundDialog.serverSettings();soundDialog.serverTabs.length===1 && soundDialog.tab==='Уведомления'");
     check("soundDialog.close();hub.closeRoom('');!connected");
     check("removeServer(0); servers.length===0 && hub.saved().length===0");

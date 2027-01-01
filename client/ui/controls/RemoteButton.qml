@@ -16,7 +16,7 @@ Button {
     }
     property bool main: false
     property bool danger: false
-    implicitHeight: 39; leftPadding: 14; rightPadding: 14
+    implicitHeight: 35+win.density*4; leftPadding: win.gap+2; rightPadding: win.gap+2
     opacity: enabled ? 1 : .5
     contentItem: LabelText {
         leftPadding:a.symbol?22:0

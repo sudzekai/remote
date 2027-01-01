@@ -34,6 +34,9 @@ ApplicationWindow {
     onVisibleChanged:if(!visible&&soundDialog&&soundDialog.testing)soundDialog.stopTest()
     property var customStyle:hub.customTheme()
     readonly property var styles:[{"name": "Тёмная", "dark": true, "colors": {"background": "#181818", "surface": "#1c1c1c", "input": "#181818", "hover": "#2e2e2e", "tint": "#2e2e2e", "positive": "#65dcb0", "negative": "#ff8e9d", "ink": "#e5ebf5", "dim": "#a4b4ce", "accent": "#b29aff", "line": "#2e2e2e", "brand": "#7452dd"}}, {"name": "Светлая", "dark": false, "colors": {"background": "#f1f4f8", "surface": "#ffffff", "input": "#fafbfd", "hover": "#edf1f7", "tint": "#eee9ff", "positive": "#08795a", "negative": "#c33549", "ink": "#19283e", "dim": "#63738a", "accent": "#7452dd", "line": "#dce3ed", "brand": "#7452dd"}}, {"name": "Север", "dark": true, "colors": {"background": "#0c1521", "surface": "#142132", "input": "#101b2a", "hover": "#233951", "tint": "#223852", "positive": "#5cd9bd", "negative": "#ff96ac", "ink": "#e8f2ff", "dim": "#9db4ce", "accent": "#84c7ff", "line": "#2c435d", "brand": "#2866be"}}, {"name": "Слива", "dark": true, "colors": {"background": "#191322", "surface": "#241c30", "input": "#1e1728", "hover": "#3a2a4b", "tint": "#402b49", "positive": "#89e4ba", "negative": "#ff8997", "ink": "#f8edf9", "dim": "#c4afce", "accent": "#efa6da", "line": "#443452", "brand": "#a44080"}}].concat(customStyle.name?[customStyle]:[])
+    property int density:Math.max(0,Math.min(2,hub.sound("uiDensity",1)))
+    readonly property int gap:[8,12,16][density]
+    readonly property int inset:[10,16,19][density]
     property int styleIndex:hub.themeIndex()
     readonly property var chosenStyle:styles[styleIndex]||styles[0]
     readonly property bool dark:chosenStyle.dark
@@ -834,7 +837,7 @@ ApplicationWindow {
     }
     LoginPage { id: loginPage }
     RowLayout {
-        anchors.fill:parent;anchors.margins:expanded?0:14;spacing:12;visible:connected
+        anchors.fill:parent;anchors.margins:expanded?0:win.gap+2;spacing:win.gap;visible:connected
         ServerRail {
             id:serverRail
             onVisibleChanged:if(!visible&&remoteMenu)remoteMenu.close()

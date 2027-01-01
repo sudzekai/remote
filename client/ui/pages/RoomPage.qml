@@ -28,7 +28,7 @@ Rectangle {
     color:videoFull?"black":surface;radius:videoFull?0:16
     Snowfall {}
     ColumnLayout {
-        anchors.fill:parent;anchors.margins:videoFull?0:16;spacing:12
+        anchors.fill:parent;anchors.margins:videoFull?0:win.inset;spacing:win.gap
         RowLayout {
             visible:!videoFull;spacing:9;Layout.preferredHeight:39
             LabelText {font.family:bootstrap.name;font.pixelSize:22;color:accent;text:voiceSpace?"\uf413":"\uf249"}
@@ -191,11 +191,11 @@ Rectangle {
                 readonly property var album:items.filter(f=>win.media(f))
                 visible:!win.searching||rules.matches(model.uid,model.author,model.rawText,bySender.text,searchWords.text)
                 readonly property bool compact:model.grouped&&!win.searching
-                height:visible?implicitHeight+(compact?4:15):0
+                height:visible?implicitHeight+(compact?2+win.density*2:win.gap+3):0
                 ToolTip.visible:rowHover.hovered
                 ToolTip.delay:550
                 ToolTip.text:Qt.formatDateTime(new Date(model.timestamp),"dd.MM.yyyy hh:mm:ss")
-                width:messages.width;spacing:11
+                width:messages.width;spacing:win.gap-1
                 HoverHandler {id:rowHover}
                 Item {
                     Layout.preferredWidth:36;Layout.preferredHeight:messageRow.compact?0:36;Layout.alignment:Qt.AlignTop

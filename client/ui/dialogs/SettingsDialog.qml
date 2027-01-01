@@ -60,7 +60,7 @@ Popup {
     background:Rectangle {color:surface;radius:16;border.color:line;Snowfall {}}
     contentItem:Item {
         ColumnLayout {
-            id:settingsNav;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:176;spacing:7
+            id:settingsNav;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:176;spacing:5+win.density*2
             LabelText {text:"Настройки";font.bold:true;font.pixelSize:22;Layout.bottomMargin:12}
             Repeater {
                 model:serverMode?soundDialog.serverTabs:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление","Загрузки"]:["Звук","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление"]
@@ -71,7 +71,7 @@ Popup {
             UpdateButton {Layout.fillWidth:true}
         }
         ColumnLayout {
-            id:settingsBody;spacing:10
+            id:settingsBody;spacing:win.gap-2
             LabelText {
                 text:soundDialog.tab+(soundDialog.tab==="Аккаунт"?"   ·   @"+me:"")
                 Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:22;font.bold:true
@@ -362,6 +362,14 @@ Popup {
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                 visible:soundDialog.tab==="Оформление";spacing:9
+                RowLayout {
+                    Layout.fillWidth:true
+                    LabelText {text:"Плотность интерфейса"}
+                    Picker {Layout.fillWidth:true;model:["Компактный","Стандартный","Просторный"]
+                        currentIndex:win.density
+                        onActivated:{win.density=currentIndex;hub.option("uiDensity",currentIndex)}
+                    }
+                }
                 RemoteCheck {text:"Новогоднее оформление";checked:win.winter
                     onClicked:{win.winter=checked;hub.option("winterDecor",checked?1:0)}}
                 GridLayout {

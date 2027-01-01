@@ -7,7 +7,7 @@ Rectangle {
     visible:!expanded;Layout.preferredWidth:238;Layout.fillHeight:true;color:surface;radius:16
     Snowfall {}
     ColumnLayout {
-        anchors.fill:parent;anchors.margins:16;spacing:14
+        anchors.fill:parent;anchors.margins:win.inset;spacing:win.gap+2
         ServerHeader {
             title:serverName;tint:win.profilePalette[win.roomColor-1]||win.brandColor;backgroundTint:win.profilePalette[win.bannerColor-1]||tint;logo:roomIcon;banner:roomBanner;Layout.fillWidth:true
             Layout.preferredHeight:Math.max(84,Math.min(112,win.height*0.135))
@@ -37,7 +37,7 @@ Rectangle {
             MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:openVoice()}
         }
         ListView {
-            Layout.fillHeight:true;Layout.fillWidth:true;model:win.roomVoicePeople;clip:true;spacing:12
+            Layout.fillHeight:true;Layout.fillWidth:true;model:win.roomVoicePeople;clip:true;spacing:win.gap
             LabelText {visible:!win.roomVoicePeople.length;text:"Здесь пока никого нет";color:win.dim;font.pixelSize:13}
             delegate:ColumnLayout {
                 id:person

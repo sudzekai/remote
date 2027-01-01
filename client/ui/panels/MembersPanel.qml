@@ -8,7 +8,7 @@ Rectangle {
     visible:!expanded;Layout.preferredWidth:Math.min(282,win.width*.238);Layout.fillHeight:true;color:surface;radius:16
     Snowfall {}
     ColumnLayout {
-        anchors.fill:parent;anchors.margins:16;spacing:12
+        anchors.fill:parent;anchors.margins:win.inset;spacing:win.gap
         RowLayout {
             Layout.preferredHeight:39;Layout.fillWidth:true;spacing:9
             LabelText {font.family:bootstrap.name;font.pixelSize:21;text:"\uf4cf";color:accent}
@@ -17,7 +17,7 @@ Rectangle {
         }
         Rectangle {height:1;Layout.fillWidth:true;color:line}
         ListView {
-            id:roster;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:9
+            id:roster;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:win.gap-3
             ScrollBar.vertical:ScrollBar {}
             model:[{section:"ОНЛАЙН",count:visiblePeople.length}].concat(visiblePeople,
                 [{section:"НЕ В СЕТИ",count:offlineNames.length}],
