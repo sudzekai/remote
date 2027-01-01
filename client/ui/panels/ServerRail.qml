@@ -15,11 +15,11 @@ ColumnLayout {
     signal menuRequested()
     signal createRequested()
     signal reordered(var items)
-    readonly property int side:52
+    readonly property int side:40
     Layout.preferredWidth:side+10
     Layout.maximumWidth:side+10
     Layout.fillHeight:true
-    spacing:9
+    spacing:7
 
     function moveRoom(id,to){
         const copy=entries.slice()
@@ -32,7 +32,7 @@ ColumnLayout {
         Layout.alignment:Qt.AlignHCenter
         implicitWidth:rail.side;implicitHeight:rail.side
         padding:0;hoverEnabled:true
-        background:Rectangle {radius:12;color:parent.hovered?win.hover:win.surface;border.color:parent.visualFocus?win.accent:win.line}
+        background:Rectangle {radius:10;color:parent.hovered?win.hover:win.surface;border.color:parent.visualFocus?win.accent:win.line}
         HoverHandler {cursorShape:Qt.PointingHandCursor}
         ToolTip.visible:hovered
         ToolTip.delay:450
@@ -41,14 +41,14 @@ ColumnLayout {
     Square {
         visible:!rail.managing
         Accessible.name:"Меню Remote"
-        contentItem:Image {source:"qrc:/remote.png";fillMode:Image.Pad;sourceSize:Qt.size(32,32);mipmap:true}
+        contentItem:Image {source:"qrc:/remote.png";fillMode:Image.Pad;sourceSize:Qt.size(26,26);mipmap:true}
         onClicked:rail.menuRequested()
     }
     Rectangle {visible:!rail.managing;Layout.alignment:Qt.AlignHCenter;implicitWidth:32;implicitHeight:1;color:win.line}
     ListView {
         id:list;objectName:rail.managing?"adminServerList":"userServerList"
         Layout.fillHeight:true;Layout.fillWidth:true
-        clip:true;model:rail.entries;spacing:8
+        clip:true;model:rail.entries;spacing:6
         property int destination:-1
         property real pointer:0
         property string draggingId:""
@@ -81,29 +81,29 @@ ColumnLayout {
             }
             Rectangle {
                 id:tile
-                width:rail.side;height:width;x:5;radius:12
+                width:rail.side;height:width;x:5;radius:10
                 y:row.moving?list.pointer+list.contentY-row.y-height/2:0
                 opacity:row.moving?0.86:1
                 color:row.icon?win.surface:win.profilePalette[(rail.colors[row.modelData.id]??row.modelData.color??0)-1]||win.brandColor
                 LabelText {
-                    visible:!row.icon;anchors.centerIn:parent;font.pixelSize:22;font.bold:true
+                    visible:!row.icon;anchors.centerIn:parent;font.pixelSize:18;font.bold:true
                     color:tile.color.r*.299+tile.color.g*.587+tile.color.b*.114>.61?"#17171b":"#ffffff"
                     text:Array.from(row.modelData.name||"?")[0].toUpperCase()
                 }
                 Image {
                     anchors.fill:parent;visible:!!row.icon;mipmap:true
-                    source:row.icon?hub.imageUrl(hub.roundBanner(row.icon,rail.side,rail.side,12)):""
+                    source:row.icon?hub.imageUrl(hub.roundBanner(row.icon,rail.side,rail.side,10)):""
                 }
-                Rectangle {anchors.fill:parent;radius:12;color:hit.containsMouse?"#22ffffff":"transparent"}
+                Rectangle {anchors.fill:parent;radius:10;color:hit.containsMouse?"#22ffffff":"transparent"}
                 Rectangle {
-                    anchors.fill:parent;anchors.margins:-2;radius:14;color:"transparent"
+                    anchors.fill:parent;anchors.margins:-2;radius:12;color:"transparent"
                     border.width:row.chosen?2:0;border.color:win.accent
                 }
                 Rectangle {
                     visible:row.modelData.unread>0
-                    x:-4;y:parent.height-height+3;width:countLabel.text.length>2?28:22;height:width;radius:width/2
+                    x:-4;y:parent.height-height+3;width:countLabel.text.length>2?26:19;height:width;radius:width/2
                     color:row.modelData.mentions?"#db3455":"#6351d6";border.width:2;border.color:win.color
-                    LabelText {id:countLabel;anchors.centerIn:parent;text:row.modelData.unread>99?"99+":String(row.modelData.unread||0);font.pixelSize:11;font.bold:true;color:"white"}
+                    LabelText {id:countLabel;anchors.centerIn:parent;text:row.modelData.unread>99?"99+":String(row.modelData.unread||0);font.pixelSize:10;font.bold:true;color:"white"}
                 }
                 ToolTip.visible:hit.containsMouse&&!list.draggingId
                 ToolTip.text:row.modelData.name
@@ -139,7 +139,7 @@ ColumnLayout {
     Square {
         visible:rail.managing
         Accessible.name:"Создать сервер"
-        contentItem:LabelText {text:"+";font.pixelSize:30;color:win.accent;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+        contentItem:LabelText {text:"+";font.pixelSize:25;color:win.accent;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
         onClicked:rail.createRequested()
     }
 }

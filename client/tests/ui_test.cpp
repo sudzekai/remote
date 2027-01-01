@@ -231,23 +231,29 @@ int main(int argc, char **argv) {
     check("stage.width>300 && stage.visible");
     auto list=window->findChild<QQuickItem*>("userServerList");
     if(!list)return 1;
-    auto drag=[&](QEvent::Type type,int y){
-        const auto pos=list->mapToScene(QPointF(26,y));
+    auto mouseAt=[&](QEvent::Type type,int y,int x=24){
+        const auto pos=list->mapToScene(QPointF(x,y));
         QMouseEvent event(type,pos,window->mapToGlobal(pos),type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
                           type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
         QCoreApplication::sendEvent(window,&event);
     };
-    drag(QEvent::MouseButtonPress,26);
-    drag(QEvent::MouseMove,86);
-    drag(QEvent::MouseButtonRelease,86);
+    mouseAt(QEvent::MouseButtonPress,26);
+    mouseAt(QEvent::MouseMove,66);
+    mouseAt(QEvent::MouseButtonRelease,66);
     check("rooms[0].id==='two' && hub.roomPrefs('test').order[0]==='two'");
     check("voiceId='two';callPeople=[{id:'bob',name:'Bob',voice:true},{id:'tom',name:'Tom',voice:true},{id:'ann',name:'Ann',voice:true}];joined=true;people=[];roomVoicePeople.length===0 && voicePeople.length===3");
     check("openVoice();serverPrompt.visible && serverPrompt.switching && voiceId==='two'");
     check("serverPrompt.close();joined=false;voiceId='';callPeople=[];serverPrompt.showFor(false);serverPrompt.visible && !serverPrompt.switching && serverPrompt.target==='one'");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("leave301.png");
-    check("serverPrompt.close();remoteMenu.open();remoteMenu.visible");
+    check("serverPrompt.close();!remoteMenu.visible");
+    mouseAt(QEvent::MouseButtonPress,-35);
+    mouseAt(QEvent::MouseButtonRelease,-35);
+    check("remoteMenu.visible");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("rail301.png");
-    check("remoteMenu.close();adminPanel.open();adminPanel.linked=true;adminPanel.rooms=rooms;adminPanel.selectedId='one';adminPanel.page===2");
+    mouseAt(QEvent::MouseButtonPress,-27,126);
+    mouseAt(QEvent::MouseButtonRelease,-27,126);
+    check("joinPanel.visible && !remoteMenu.visible");
+    check("joinPanel.close();adminPanel.open();adminPanel.linked=true;adminPanel.rooms=rooms;adminPanel.selectedId='one';adminPanel.page===2");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("admin301.png");
     check("adminPanel.close();adminPanel.linked=false;!adminPanel.visible");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("spaces.png");

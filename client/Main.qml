@@ -827,14 +827,16 @@ ApplicationWindow {
         anchors.fill:parent;anchors.margins:expanded?0:14;spacing:12;visible:connected
         ServerRail {
             id:serverRail
+            onVisibleChanged:if(!visible&&remoteMenu)remoteMenu.close()
             visible:!expanded&&!!accountUid
             entries:win.rooms;colors:win.roomColors;selectedRoom:win.activeId;icons:win.roomIcons
-            onActivate:id=>win.viewRoom(id)
+            onActivate:id=>{remoteMenu.close();win.viewRoom(id)}
             onProfile:id=>{
+                remoteMenu.close()
                 if(id===activeId)win.openProfile("")
                 else if(!pendingView&&!sending){profileAfterView=id;win.viewRoom(id)}
             }
-            onMenuRequested:remoteMenu.open()
+            onMenuRequested:remoteMenu.visible?remoteMenu.close():remoteMenu.open()
             onReordered:items=>{rooms=items;hub.storeRooms(accountUid,activeId,items.map(r=>r.id))}
         }
         ColumnLayout {
@@ -849,8 +851,9 @@ ApplicationWindow {
         MembersPanel { id: membersPanel;visible:!expanded&&(!accountUid||!!activeId) }
     }
     Popup {
-        id:remoteMenu;parent:Overlay.overlay;modal:true;focus:true;padding:8;width:222
-        x:serverRail.mapToItem(parent,serverRail.width+8,0).x;y:serverRail.mapToItem(parent,0,0).y
+        id:remoteMenu;parent:serverRail;focus:true;padding:8;width:222
+        x:serverRail.width+8;y:0;z:100
+        closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutsideParent
         background:Rectangle {radius:15;color:win.surface;border.color:win.line}
         contentItem:ColumnLayout {
             spacing:6
