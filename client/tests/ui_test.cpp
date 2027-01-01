@@ -2,6 +2,7 @@
 #include "app/crashes.h"
 #include <QQmlExpression>
 #include <QEventLoop>
+#include <QMouseEvent>
 #include <QSslConfiguration>
 #include <QSslSocket>
 
@@ -223,11 +224,32 @@ int main(int argc, char **argv) {
         check("viewer.close(); hub.join(false,false); joined=false; hub.closeRoom(''); !feeds.length && !shots.Vbob && !viewer.contentItem.item && !historyModel.count");
         if(round%10==0)engine.collectGarbage();
     }
-    check("connected=true; me='alice'; refreshRooms({op:'welcome',uid:'test',profile:{name:'Alice'},rooms:[{id:'one',name:'First',unread:0},{id:'two',name:'Second',unread:2}]});pendingView==='one'");
-    check("applyRoom({serverId:'one',name:'First',admin:true,history:[]});composer.text='draft';activeId==='one'");
+    check("connected=true; me='alice'; refreshRooms({op:'welcome',uid:'test',profile:{name:'Alice'},rooms:[{id:'one',name:'First?',unread:0},{id:'two',name:'Second',unread:2}]});pendingView==='one'");
+    check("applyRoom({serverId:'one',name:'First?',admin:true,history:[]});composer.text='draft';activeId==='one'");
     check("applyRoom({serverId:'two',name:'Second',history:[]});composer.text===''");
-    check("applyRoom({serverId:'one',name:'First',admin:true,history:[]});composer.text==='draft'");
+    check("applyRoom({serverId:'one',name:'First?',admin:true,history:[]});composer.text==='draft'");
     check("stage.width>300 && stage.visible");
+    auto list=window->findChild<QQuickItem*>("userServerList");
+    if(!list)return 1;
+    auto drag=[&](QEvent::Type type,int y){
+        const auto pos=list->mapToScene(QPointF(26,y));
+        QMouseEvent event(type,pos,window->mapToGlobal(pos),type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
+                          type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(window,&event);
+    };
+    drag(QEvent::MouseButtonPress,26);
+    drag(QEvent::MouseMove,86);
+    drag(QEvent::MouseButtonRelease,86);
+    check("rooms[0].id==='two' && hub.roomPrefs('test').order[0]==='two'");
+    check("voiceId='two';callPeople=[{id:'bob',name:'Bob',voice:true},{id:'tom',name:'Tom',voice:true},{id:'ann',name:'Ann',voice:true}];joined=true;people=[];roomVoicePeople.length===0 && voicePeople.length===3");
+    check("openVoice();serverPrompt.visible && serverPrompt.switching && voiceId==='two'");
+    check("serverPrompt.close();joined=false;voiceId='';callPeople=[];serverPrompt.showFor(false);serverPrompt.visible && !serverPrompt.switching && serverPrompt.target==='one'");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("leave301.png");
+    check("serverPrompt.close();remoteMenu.open();remoteMenu.visible");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("rail301.png");
+    check("remoteMenu.close();adminPanel.open();adminPanel.linked=true;adminPanel.rooms=rooms;adminPanel.selectedId='one';adminPanel.page===2");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("admin301.png");
+    check("adminPanel.close();adminPanel.linked=false;!adminPanel.visible");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("spaces.png");
     check("openProfile('');mini.visible");
     check("mini.close();soundDialog.serverSettings();soundDialog.serverMode");

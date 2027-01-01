@@ -2,12 +2,26 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "../controls"
+import "../panels"
 
 Popup {
     id: adminPanel
+    component AdminAction:RemoteButton {
+        implicitWidth:184;implicitHeight:38
+        leftPadding:8;rightPadding:8
+        Layout.minimumWidth:184;Layout.maximumWidth:184
+        Layout.minimumHeight:38;Layout.maximumHeight:38
+    }
 
     width:win.width;height:win.height
-    property int section:0
+    property int section:2
+    readonly property string orderScope:"admin-"+encodeURIComponent(apiAddress.text.trim().toLowerCase()+"|"+apiTls.text.trim().toLowerCase())
+    property var previewCache:({})
+    function ordered(items){
+        const ids=hub.roomPrefs(orderScope).order||[]
+        const rank=id=>ids.includes(id)?ids.indexOf(id):ids.length
+        return items.slice().sort((a,b)=>rank(a.id)-rank(b.id))
+    }
     Popup {
         id:rootPanel;anchors.centerIn:Overlay.overlay;modal:true;width:Math.min(win.width-60,880);height:Math.min(win.height-50,650);padding:22
         background:Rectangle {color:surface;radius:16;border.color:line}
@@ -16,7 +30,7 @@ Popup {
             RowLayout {
                 LabelText {text:"Регистрация"}
                 Picker {id:rootMode;Layout.fillWidth:true;model:modeNames;onActivated:adminPanel.send("registration",{mode:modeKeys[currentIndex]})}
-                RemoteButton {visible:modeKeys[rootMode.currentIndex]==="invite";text:"Приглашение на сутки";onClicked:adminPanel.send("rootInvite")}
+                AdminAction {visible:modeKeys[rootMode.currentIndex]==="invite";text:"Приглашение на сутки";onClicked:adminPanel.send("rootInvite")}
             }
             LabelText {text:adminPanel.message;Layout.fillWidth:true;color:accent}
             LabelText {text:"Выбранный сервер  ·  "+(adminPanel.room?.name||"—");color:win.dim}
@@ -28,8 +42,8 @@ Popup {
                         anchors.fill:parent;anchors.margins:10
                         RowLayout {
                             LabelText {text:modelData.name+"  @"+modelData.id;font.bold:true;Layout.fillWidth:true}
-                            RemoteButton {text:modelData.banned?"Разблокировать":"Блокировать в API";danger:!modelData.banned;onClicked:adminPanel.send("globalBan",{target:modelData.id,value:!modelData.banned})}
-                            RemoteButton {
+                            AdminAction {text:modelData.banned?"Разблокировать":"Блокировать в API";danger:!modelData.banned;onClicked:adminPanel.send("globalBan",{target:modelData.id,value:!modelData.banned})}
+                            AdminAction {
                                 visible:!!adminPanel.room
                                 readonly property bool member:modelData.rooms.includes(adminPanel.room?.name)
                                 text:member?"Исключить":"Добавить на сервер"
@@ -41,11 +55,11 @@ Popup {
                     }
                 }
             }
-            RemoteButton {text:"Готово";onClicked:rootPanel.close()}
+            AdminAction {text:"Готово";onClicked:rootPanel.close()}
         }
     }
     readonly property int page:room?section:0
-    onSelectedIdChanged:{section=0;marked=[];logRows=[]}
+    onSelectedIdChanged:{section=2;marked=[];logRows=[]}
     property var stats:({})
     property var logRows:[]
     property string apiRelease:""
@@ -89,15 +103,10 @@ Popup {
         message="";waiting=true
         controlApi.send(Object.assign({op:op,server:selectedId},extra))
     }
-    function chooseBrand(kind){
-        const result=hub.selectImage(kind==="banner")
-        if(result.error){message=result.error;return}
-        if(result.data)send("appearance",{target:kind,text:result.data})
-    }
     function ask(op,uid=""){
         action=op;target=uid;confirmText.clear();confirmAdmin.open()
     }
-    onClosed:{controlApi.logout();adminPassword.clear();createSecret.clear();confirmAdmin.close()}
+    onClosed:{controlApi.logout();adminPassword.clear();confirmAdmin.close()}
     Connections {
         target:controlApi
         function onDiagnostics(result){
@@ -112,14 +121,17 @@ Popup {
         function onEnded(reason){
             adminPanel.stats={};adminPanel.logRows=[];adminPanel.apiRelease="";logFilter.clear();allRooms.checked=false
             adminPanel.linked=false;adminPanel.waiting=false;adminPanel.message=reason
-            rootPanel.close();adminPanel.accounts=[];adminPanel.rooms=[];adminPanel.selectedId="";createSecret.clear();confirmAdmin.close()
+            rootPanel.close();adminPanel.previewCache={};adminPanel.accounts=[];adminPanel.rooms=[];adminPanel.selectedId="";confirmAdmin.close()
         }
         function onCatalog(result){
             const first=!adminPanel.linked
-            adminPanel.linked=true;adminPanel.waiting=false;adminPanel.rooms=result.rooms;adminPanel.marked=[]
+            adminPanel.linked=true;adminPanel.waiting=false;adminPanel.rooms=adminPanel.ordered(result.rooms);
+            const icons=Object.assign({},adminPanel.previewCache)
+            for(const r of result.rooms)if(r.preview!==undefined||r.icon!==undefined)icons[r.id]=r.preview||r.icon||""
+            adminPanel.previewCache=icons;adminPanel.marked=[]
             adminPanel.accounts=result.accounts||[];rootMode.currentIndex=modeKeys.indexOf(result.registration||"closed");adminPanel.selectedId=result.id;adminPanel.message=result.text
             if(first&&result.rooms.length){
-                adminPanel.selectedId=result.rooms[0].id;adminPanel.send("list");return
+                adminPanel.selectedId=adminPanel.rooms[0].id;adminPanel.send("list");return
             }
             const s=adminPanel.room
             roomName.text=s?s.name:""
@@ -129,54 +141,36 @@ Popup {
             maxMB.text=String(l?.MaxMB||100);quotaMB.text=String(l?.QuotaMB||2048)
             keepDays.text=String(l?.Days||7);keepDepth.text=String(l?.Depth||150)
             registrationPicker.currentIndex=s?modeKeys.indexOf(s.mode):2
-            createSecret.clear()
         }
     }
     background:Rectangle {color:win.color}
     contentItem:RowLayout {
         spacing:14
+        ServerRail {
+            visible:adminPanel.linked;managing:true;enabled:!adminPanel.waiting
+            entries:adminPanel.rooms;selectedRoom:adminPanel.selectedId;icons:adminPanel.previewCache
+            onActivate:id=>{adminPanel.selectedId=id;adminPanel.send("list")}
+            onCreateRequested:{
+                adminPanel.selectedId="";roomName.clear();registrationPicker.currentIndex=2;adminPanel.message=""
+            }
+            onReordered:items=>{
+                adminPanel.rooms=items
+                hub.storeRooms(adminPanel.orderScope,adminPanel.selectedId,items.map(r=>r.id))
+            }
+        }
         Rectangle {
-            Layout.preferredWidth:252;Layout.fillHeight:true;color:surface;radius:18
-        Snowfall {}
+            Layout.preferredWidth:212;Layout.maximumWidth:212;Layout.fillHeight:true;color:surface;radius:16
             ColumnLayout {
-                anchors.fill:parent;anchors.margins:12;spacing:8
-                Rectangle {
-                    Layout.fillWidth:true;implicitHeight:90;radius:14;color:tint
-                    Rectangle {width:parent.height;height:width;anchors.right:parent.right;radius:width/2;color:accent;opacity:0.11}
-                    Image {source:"qrc:/remote.png";anchors.left:parent.left;anchors.leftMargin:14;y:9;width:42;height:42;mipmap:true}
-                    LabelText {text:"Remote Admin";x:14;y:56;font.bold:true;font.pixelSize:21}
-                }
-                RemoteButton {visible:adminPanel.linked;text:"Аккаунты API";Layout.fillWidth:true;onClicked:rootPanel.open()}
-                LabelText {text:adminPanel.linked?apiAddress.text:"Управление API";color:win.dim;Layout.fillWidth:true;elide:Text.ElideRight}
+                anchors.fill:parent;anchors.margins:14;spacing:8
+                AdminAction {visible:adminPanel.linked;text:"Аккаунты API";onClicked:rootPanel.open()}
                 Repeater {
-                    model:adminPanel.linked&&adminPanel.room?["Обзор","Оформление","Участники","Хранилище","Голос и видео","Мониторинг","Журнал"]:[]
-                    RemoteButton {text:modelData;implicitHeight:32;Layout.fillWidth:true;main:adminPanel.page===index;onClicked:adminPanel.section=index}
+                    model:adminPanel.linked&&adminPanel.room?["Участники","Хранилище","Голос и видео","Мониторинг","Журнал"]:[]
+                    AdminAction {text:modelData;main:adminPanel.page===index+2;onClicked:adminPanel.section=index+2}
                 }
-                Rectangle {Layout.fillWidth:true;height:1;color:line;visible:adminPanel.linked}
-                ColumnLayout {
-                    visible:adminPanel.linked;Layout.fillWidth:true;Layout.fillHeight:true;spacing:4;enabled:!adminPanel.waiting
-                LabelText {text:"Серверы  ·  "+adminPanel.rooms.length;font.pixelSize:17;font.bold:true}
-                RemoteButton {symbol:"\uf64d";text:"Создать сервер";implicitHeight:31;Layout.fillWidth:true;main:!adminPanel.room;onClicked:{
-                    adminPanel.selectedId="";roomName.clear();registrationPicker.currentIndex=2;createSecret.clear();adminPanel.message=""
-                }}
-                ListView {
-                    Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:6;model:adminPanel.rooms
-                    delegate:Rectangle {
-                        width:ListView.view.width;height:51;radius:12;color:modelData.id===adminPanel.selectedId?tint:input
-                        border.color:modelData.id===adminPanel.selectedId?accent:line
-                        Column {
-                            x:14;anchors.verticalCenter:parent.verticalCenter;spacing:4;width:parent.width-28
-                            LabelText {text:modelData.name;width:parent.width;font.bold:true}
-                            LabelText {text:modelData.online+" онлайн · всего "+modelData.users;color:win.dim;font.pixelSize:12}
-                        }
-                        MouseArea {anchors.fill:parent;onClicked:{adminPanel.selectedId=modelData.id;adminPanel.send("list")}}
-                    }
-                }
-                RemoteButton {text:"Отчёты о сбоях";implicitHeight:30;Layout.fillWidth:true;onClicked:reportsDialog.show(true)}
-                RemoteButton {text:"Обновить список";implicitHeight:30;Layout.fillWidth:true;onClicked:adminPanel.send("list")}
-                }
-                Item {visible:!adminPanel.linked;Layout.fillHeight:true}
-                RemoteButton {text:connected?"Вернуться в чат":"Мои серверы";Layout.fillWidth:true;onClicked:adminPanel.close()}
+                Item {Layout.fillHeight:true}
+                AdminAction {visible:adminPanel.linked;text:"Отчёты о сбоях";onClicked:reportsDialog.show(true)}
+                AdminAction {visible:adminPanel.linked;text:"Обновить список";onClicked:adminPanel.send("list")}
+                AdminAction {text:connected?"Вернуться в чат":"Ко входу";onClicked:adminPanel.close()}
             }
         }
         Rectangle {
@@ -188,14 +182,14 @@ Popup {
             visible:!adminPanel.linked;Layout.fillWidth:true;Layout.fillHeight:true
             ColumnLayout {
                 anchors.centerIn:parent;width:400;spacing:12;enabled:!adminPanel.waiting
-                LabelText {text:"Вход создателя API";font.pixelSize:20;font.bold:true}
+                LabelText {text:"Remote Admin";font.pixelSize:20;font.bold:true}
                 LabelText {text:"Подключение не прервёт текущий звонок.";color:win.dim}
                 Field {id:apiAddress;placeholderText:"Домен или IP:порт API";onTextEdited:{apiTls.clear();adminPassword.clear()}}
                 Field {id:apiTls;visible:/^[0-9.]+(:[0-9]+)?$/.test(apiAddress.text)||apiAddress.text.startsWith("[");placeholderText:"Имя TLS для IP"}
                 Field {id:adminLogin;placeholderText:"Логин создателя";maximumLength:32}
                 Field {id:adminPassword;placeholderText:"Пароль Remote Admin";echoMode:TextInput.Password;onAccepted:connectAdmin.clicked()}
-                RemoteButton {
-                    id:connectAdmin;main:true;Layout.fillWidth:true;text:adminPanel.waiting?"Подключение…":"Подключиться"
+                AdminAction {
+                    id:connectAdmin;main:true;Layout.alignment:Qt.AlignHCenter;text:adminPanel.waiting?"Подключение…":"Подключиться"
                     onClicked:{
                         if(!adminLogin.text||!adminPassword.text){adminPanel.message="Введите логин и пароль";return}
                         adminPanel.waiting=true;adminPanel.message=""
@@ -215,34 +209,17 @@ Popup {
                 LabelText {text:"Параметры сервера";font.bold:true}
                 Field {id:roomName;placeholderText:"Уникальное имя сервера";maximumLength:40}
                 RowLayout {LabelText {text:"Вступление";color:win.dim} Picker {id:registrationPicker;model:modeNames;currentIndex:2;Layout.fillWidth:true}}
-                Field {visible:false;id:createSecret;echoMode:TextInput.Password;placeholderText:"Пароль профиля создателя на этом сервере"}
-                LabelText {visible:!adminPanel.room;text:"Для входа в комнату используйте логин создателя API и этот отдельный пароль.";wrapMode:Text.Wrap;Layout.fillWidth:true;color:win.dim}
                 RowLayout {
-                    RemoteButton {text:adminPanel.room?"Сохранить":"Создать";main:true
-                        enabled:!!roomName.text.trim()
-                        onClicked:adminPanel.send(adminPanel.room?"configure":"create",{name:roomName.text,mode:modeKeys[registrationPicker.currentIndex]})}
-                    Item {Layout.fillWidth:true}
-                    RemoteButton {visible:!!adminPanel.room;text:"Удалить сервер";danger:true;onClicked:adminPanel.ask("remove")}
+                    AdminAction {text:"Создать";main:true;enabled:!!roomName.text.trim()
+                        onClicked:adminPanel.send("create",{name:roomName.text,mode:modeKeys[registrationPicker.currentIndex]})}
                 }
                 }
                 RowLayout {
-                    visible:adminPanel.page===1;Layout.fillWidth:true;spacing:10
-                    ServerHeader {
-                        Layout.preferredWidth:210;Layout.preferredHeight:88
-                        title:adminPanel.room?.name||""
-                        logo:adminPanel.room?.icon?hub.roundAvatar(adminPanel.room.icon):""
-                        banner:adminPanel.room?.banner||""
-                    }
-                    ColumnLayout {
-                        RowLayout {
-                            RemoteButton {text:"Выбрать аватар";onClicked:adminPanel.chooseBrand("icon")}
-                            RemoteButton {visible:!!adminPanel.room?.icon;text:"Убрать";onClicked:adminPanel.send("appearance",{target:"icon",text:""})}
-                        }
-                        RowLayout {
-                            RemoteButton {text:"Выбрать баннер";onClicked:adminPanel.chooseBrand("banner")}
-                            RemoteButton {visible:!!adminPanel.room?.banner;text:"Убрать";onClicked:adminPanel.send("appearance",{target:"banner",text:""})}
-                        }
-                    }
+                    visible:adminPanel.page===2;Layout.fillWidth:true
+                    LabelText {text:"Вступление";color:win.dim}
+                    Picker {model:modeNames;currentIndex:modeKeys.indexOf(adminPanel.room?.mode||"closed");Layout.fillWidth:true
+                        onActivated:adminPanel.send("configure",{name:adminPanel.room.name,mode:modeKeys[currentIndex]})}
+                    AdminAction {text:"Удалить сервер";danger:true;onClicked:adminPanel.ask("remove")}
                 }
                 LabelText {visible:adminPanel.page===2;text:"Участники";font.bold:true}
                 ListView {
@@ -256,15 +233,15 @@ Popup {
                             LabelText {text:modelData.name;Layout.fillWidth:true;font.bold:true}
                             LabelText {text:"@"+modelData.id+(modelData.creator?" · Создатель":modelData.banned?" · Бан":modelData.admin?" · Администратор":"");font.pixelSize:12;Layout.fillWidth:true;color:win.dim}
                         }
-                        RemoteButton {visible:!modelData.creator&&!modelData.banned;text:modelData.admin?"Снять права":"Назначить админом"
+                        AdminAction {visible:!modelData.creator&&!modelData.banned;text:modelData.admin?"Снять права":"Назначить админом"
                             onClicked:adminPanel.send("setAdmin",{target:modelData.id,value:!modelData.admin})}
-                        RemoteButton {text:"Пароль API";onClicked:adminPanel.ask("reset",modelData.id)}
+                        AdminAction {text:"Пароль API";onClicked:adminPanel.ask("reset",modelData.id)}
                     }
                 }
                 RowLayout {
-                    visible:!!adminPanel.room&&adminPanel.page===0
-                    RemoteButton {text:"Завершить показы";onClicked:adminPanel.send("stop")}
-                    RemoteButton {text:"Очистить чат";danger:true;onClicked:adminPanel.ask("clear")}
+                    visible:!!adminPanel.room&&adminPanel.page===2
+                    AdminAction {text:"Завершить показы";onClicked:adminPanel.send("stop")}
+                    AdminAction {text:"Очистить чат";danger:true;onClicked:adminPanel.ask("clear")}
                 }
                 ColumnLayout {
                     visible:adminPanel.page===3;Layout.fillHeight:true;Layout.fillWidth:true;spacing:10
@@ -281,7 +258,7 @@ Popup {
                         Field {id:keepDepth;validator:IntValidator {bottom:1;top:500}}
                     }
                     RowLayout {
-                        RemoteButton {main:true;text:"Применить";enabled:maxMB.acceptableInput&&quotaMB.acceptableInput&&keepDays.acceptableInput&&keepDepth.acceptableInput&&Number(maxMB.text)<=Number(quotaMB.text)
+                        AdminAction {main:true;text:"Применить";enabled:maxMB.acceptableInput&&quotaMB.acceptableInput&&keepDays.acceptableInput&&keepDepth.acceptableInput&&Number(maxMB.text)<=Number(quotaMB.text)
                             onClicked:{
                                 adminPanel.proposed={MaxMB:Number(maxMB.text),QuotaMB:Number(quotaMB.text),Days:Number(keepDays.text),Depth:Number(keepDepth.text)}
                                 adminPanel.ask("storage")
@@ -307,9 +284,9 @@ Popup {
                         }
                     }
                     RowLayout {
-                        RemoteButton {text:"Выбрать все";onClicked:adminPanel.marked=inventory.model.map(x=>x.file)}
-                        RemoteButton {text:"Снять выбор";onClicked:adminPanel.marked=[]}
-                        RemoteButton {text:"Удалить ("+adminPanel.marked.length+")";danger:true;enabled:adminPanel.marked.length>0;onClicked:adminPanel.ask("eraseFiles")}
+                        AdminAction {text:"Выбрать все";onClicked:adminPanel.marked=inventory.model.map(x=>x.file)}
+                        AdminAction {text:"Снять выбор";onClicked:adminPanel.marked=[]}
+                        AdminAction {text:"Удалить ("+adminPanel.marked.length+")";danger:true;enabled:adminPanel.marked.length>0;onClicked:adminPanel.ask("eraseFiles")}
                     }
                 }
                 ColumnLayout {
@@ -327,7 +304,7 @@ Popup {
                         Field {id:idleMinutes;validator:IntValidator {bottom:0;top:1440}}
                     }
                     LabelText {text:"0 отключает таймер. Учитываются голос, трансляции и сообщения.";wrapMode:Text.Wrap;color:win.dim;Layout.fillWidth:true}
-                    RemoteButton {text:"Сохранить";main:true;enabled:videoHeight.acceptableInput&&videoFPS.acceptableInput&&videoMbps.acceptableInput&&idleMinutes.acceptableInput
+                    AdminAction {text:"Сохранить";main:true;enabled:videoHeight.acceptableInput&&videoFPS.acceptableInput&&videoMbps.acceptableInput&&idleMinutes.acceptableInput
                         onClicked:adminPanel.send("videoLimits",{video:{Height:Number(videoHeight.text),FPS:Number(videoFPS.text),Mbps:Number(videoMbps.text),Idle:Number(idleMinutes.text)}})}
                     Item {Layout.fillHeight:true}
                 }
@@ -369,7 +346,7 @@ Popup {
                         Field {id:logFilter;maximumLength:64;placeholderText:"Логин, действие или результат";onAccepted:adminPanel.queryLogs(false)}
                         Picker {id:kindPicker;model:["Все типы","Система","Remote Admin","Участники","Ошибки"];currentIndex:0;Layout.preferredWidth:145;onActivated:adminPanel.queryLogs(false)}
                         RemoteCheck {id:allRooms;text:"Весь API";onClicked:adminPanel.queryLogs(false)}
-                        RemoteButton {text:"Найти";onClicked:adminPanel.queryLogs(false)}
+                        AdminAction {text:"Найти";onClicked:adminPanel.queryLogs(false)}
                     }
                     LabelText {text:"Показано событий: "+adminPanel.logRows.length+"   ·   до 300 последних совпадений";color:win.dim}
                     ListView {
@@ -396,7 +373,7 @@ Popup {
                         Field {id:logMB;validator:IntValidator {bottom:1;top:64}}
                         Field {id:logDays;validator:IntValidator {bottom:1;top:365}}
                         Field {id:logCount;validator:IntValidator {bottom:1;top:20}}
-                        RemoteButton {text:"Применить";main:true;enabled:logMB.acceptableInput&&logDays.acceptableInput&&logCount.acceptableInput;onClicked:adminPanel.queryLogs(true)}
+                        AdminAction {text:"Применить";main:true;enabled:logMB.acceptableInput&&logDays.acceptableInput&&logCount.acceptableInput;onClicked:adminPanel.queryLogs(true)}
                     }
                 }
                 Item {visible:adminPanel.page<2;Layout.fillHeight:true}
@@ -419,9 +396,9 @@ Popup {
             LabelText {visible:adminPanel.action==="remove";text:"Для подтверждения введите «"+(adminPanel.room?.name||"")+"»";Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim}
             Field {id:confirmText;visible:["reset","remove"].includes(adminPanel.action);echoMode:adminPanel.action==="reset"?TextInput.Password:TextInput.Normal}
             RowLayout {
-                RemoteButton {text:"Отмена";onClicked:confirmAdmin.close()}
+                AdminAction {text:"Отмена";onClicked:confirmAdmin.close()}
                 Item {Layout.fillWidth:true}
-                RemoteButton {text:"Подтвердить";danger:true;enabled:!confirmText.visible||(adminPanel.action==="remove"?confirmText.text===adminPanel.room?.name:confirmText.text.length>=8)
+                AdminAction {text:"Подтвердить";danger:true;enabled:!confirmText.visible||(adminPanel.action==="remove"?confirmText.text===adminPanel.room?.name:confirmText.text.length>=8)
                     onClicked:{adminPanel.send(adminPanel.action,adminPanel.action==="storage"?{storage:adminPanel.proposed}:adminPanel.action==="eraseFiles"?{files:adminPanel.marked}:adminPanel.action==="reset"?{target:adminPanel.target,password:confirmText.text}:{name:confirmText.text});confirmAdmin.close()}}
             }
         }

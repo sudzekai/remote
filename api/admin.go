@@ -113,7 +113,7 @@ func (h *catalog) list(id, msg string) M {
 	list := []M{}
 	for _, s := range h.rooms {
 		s.mu.Lock()
-		item := M{"id": s.id, "name": s.db.Name, "mode": s.mode(), "closed": s.db.Closed, "users": len(s.db.Users), "online": len(s.online)}
+		item := M{"id": s.id, "color": s.db.Policy.Color, "preview": s.iconPreview, "name": s.db.Name, "mode": s.mode(), "closed": s.db.Closed, "users": len(s.db.Users), "online": len(s.online)}
 		if s.unified {
 			total, online := 0, 0
 			for login, m := range s.db.Users {

@@ -98,7 +98,7 @@ func (s *space) summary(login string) M {
 			mentions++
 		}
 	}
-	return M{"id": s.id, "name": s.db.Name, "chatName": s.db.Policy.ChatName, "voiceName": s.db.Policy.VoiceName, "admin": s.isAdmin(login), "unread": unread, "mentions": mentions, "mutedUntil": u.MutedUntil, "alerts": u.Alerts, "channelAlerts": u.ChannelAlerts}
+	return M{"id": s.id, "color": s.db.Policy.Color, "name": s.db.Name, "chatName": s.db.Policy.ChatName, "voiceName": s.db.Policy.VoiceName, "admin": s.isAdmin(login), "unread": unread, "mentions": mentions, "mutedUntil": u.MutedUntil, "alerts": u.Alerts, "channelAlerts": u.ChannelAlerts}
 }
 func (h *catalog) directory(p *peer) M {
 	rooms, public := []M{}, []M{}

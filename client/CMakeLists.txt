@@ -107,6 +107,7 @@ qt_add_resources(RemoteCore ui PREFIX "/" FILES Main.qml remote.png bootstrap-ic
     ui/panels/MembersPanel.qml
     ui/panels/MessageToast.qml
     ui/panels/ServerDrawer.qml
+    ui/panels/ServerRail.qml
     ui/panels/VoiceOverlay.qml
     ui/panels/VoicePanel.qml)
 target_compile_options(RemoteCore PUBLIC /utf-8)

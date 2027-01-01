@@ -66,6 +66,8 @@ ApplicationWindow {
     property var callLimits:({})
     property var workspace:({})
     property string pendingView:""
+    property string profileAfterView:""
+    property var roomColors:({})
     property string targetMessage:""
     property bool jumpCall:false
     property string accountUid:""
@@ -109,7 +111,7 @@ ApplicationWindow {
         }
         activeId=m.serverId;pendingView="";avatars=avatars[me]?{[me]:avatars[me]}:{}
         hub.storeRooms(accountUid,activeId,rooms.map(r=>r.id))
-        mini.close();memberMenu.close();limitDialog.close();deleteDialog.close();soundDialog.close()
+        serverPrompt.close();mini.close();memberMenu.close();limitDialog.close();deleteDialog.close();soundDialog.close()
         issuedCode="";serverName=m.name;admin=!!m.admin;people=[];offlineNames=[];typists=[];bans=[];limits={}
         roomIcon="";roomBanner="";searching=false;searchWords.clear();bySender.clear()
         if(!resumeState){
@@ -125,6 +127,7 @@ ApplicationWindow {
                 messages.contentY=messages.originY+workspace[activeId].y
             }
             if(jumpCall){jumpCall=false;openVoice()}
+            if(profileAfterView===activeId){profileAfterView="";openProfile("")}
         })
     }
     function alertMessage(m){
@@ -144,11 +147,11 @@ ApplicationWindow {
         if(!m.serverId||m.serverId==="root")return false
         if(m.op==="roomIcon"){
             const icons=Object.assign({},roomIcons)
-            icons[m.serverId]=m.icon?hub.roundAvatar(m.icon):""
+            icons[m.serverId]=m.icon||""
             roomIcons=icons
             return true
         }
-        if(m.op==="counters"){rooms=rooms.map(r=>r.id===m.room.id?m.room:r);return true}
+        if(m.op==="counters"){rooms=rooms.map(r=>r.id===m.room.id?Object.assign({},r,m.room):r);return true}
         if(m.op==="revoked"){
             if(m.serverId===voiceId&&joined)toggleJoin()
             delete workspace[m.serverId]
@@ -177,11 +180,6 @@ ApplicationWindow {
         return activeId!==m.serverId
     }
     onActiveChanged:if(active&&connected&&activeId&&!voiceSpace)hub.send({op:"read"})
-    Dialog {
-        id:moveCall;modal:true;anchors.centerIn:Overlay.overlay;title:"Перейти в другой голосовой канал?"
-        standardButtons:Dialog.Yes|Dialog.No
-        onAccepted:{toggleJoin();openVoice()}
-    }
     Dialog {
         id:joinPanel;modal:true;anchors.centerIn:Overlay.overlay;width:400;title:"Присоединиться к серверу"
         background:Rectangle {color:surface;radius:16;border.color:line}
@@ -260,7 +258,7 @@ ApplicationWindow {
     property var showCamera:({})
     readonly property string firstScreen:feeds.find(k=>k[0]==="V")||""
     function openVoice(){
-        if(joined&&activeId!==voiceId){moveCall.open();return}
+        if(joined&&activeId!==voiceId){serverPrompt.showFor(true);return}
         if(!joined)toggleJoin()
         if(joined){voiceSpace=true;composer.focus=false}
     }
@@ -436,7 +434,8 @@ ApplicationWindow {
     }
     Shortcut { sequence:"Escape";enabled:win.videoFull;onActivated:win.setVideoFull(false) }
     property var offlineNames: []
-    readonly property var voicePeople: (joined&&voiceId!==activeId?callPeople:people).filter(p=>p.voice)
+    readonly property var roomVoicePeople:people.filter(p=>p.voice)
+    readonly property var voicePeople:joined&&voiceId!==activeId?callPeople.filter(p=>p.voice):roomVoicePeople
     property string error: ""
     property string serverName: ""
     property string me: ""
@@ -710,7 +709,7 @@ ApplicationWindow {
         }
         function onOffline(why){
             reconnectDialog.close();sessionsDialog.close();sessionRows=[];resumeState=null;accountRevision++
-            rooms=[];catalogue=[];activeId="";voiceId="";pendingView="";workspace={};roomIcons={};accountUid="";accountProfile={};callPeople=[];toast.hide();replying="";jumped="";followEnd.stop()
+            rooms=[];catalogue=[];activeId="";voiceId="";pendingView="";workspace={};roomIcons={};roomColors={};profileAfterView="";accountUid="";accountProfile={};callPeople=[];toast.hide();replying="";jumped="";followEnd.stop()
             typists=[];composer.stopTyping();joined=false;deaf=false;micOn=false;presenting=false;notice="";shareDialog.close();camDialog.close();cameraOn=false
             win.setVideoFull(false)
             mini.close();mini.cover="";callStats={};sentCounts={};liveSeconds=0;busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
@@ -756,6 +755,8 @@ ApplicationWindow {
                 break
             case "appearance":
                 roomIcon=m.icon?hub.roundAvatar(m.icon):""
+                roomColors=Object.assign({},roomColors,{[activeId]:m.color||0})
+                roomIcons=Object.assign({},roomIcons,{[activeId]:m.icon||""})
                 roomBanner=m.banner||"";roomColor=m.color||0;bannerColor=m.bannerColor||0
                 break
             case "avatar":{
@@ -824,34 +825,17 @@ ApplicationWindow {
     LoginPage { id: loginPage }
     RowLayout {
         anchors.fill:parent;anchors.margins:expanded?0:14;spacing:12;visible:connected
-        ColumnLayout {
-            visible:!expanded&&!!accountUid;Layout.preferredWidth:142;Layout.maximumWidth:142;Layout.fillWidth:false;Layout.fillHeight:true
-            LabelText {text:"Серверы";font.bold:true}
-            ListView {
-                Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:rooms;spacing:6
-                delegate:Rectangle {
-                    width:ListView.view.width;height:68;radius:12;color:modelData.id===activeId?tint:surface
-                    border.color:modelData.id===activeId?accent:line
-                    Column {
-                        anchors.left:parent.left;anchors.leftMargin:9;anchors.verticalCenter:parent.verticalCenter;spacing:5
-                        Row {
-                            spacing:5
-                            Image {width:20;height:20;source:roomIcons[modelData.id]?hub.imageUrl(roomIcons[modelData.id]):"qrc:/remote.png";mipmap:true}
-                            LabelText {text:modelData.name;width:82;font.bold:true}
-                        }
-                        LabelText {color:modelData.mentions?negative:win.dim;text:(modelData.unread||"—")+(modelData.mentions?"  @ "+modelData.mentions:"")}
-                    }
-                    MouseArea {anchors.fill:parent;onClicked:viewRoom(modelData.id)}
-                    ToolIcon {visible:index>0;anchors.right:parent.right;anchors.bottom:parent.bottom;implicitWidth:26;implicitHeight:26;glyph:"\uf148";hint:"Выше";onClicked:{
-                        const updated=rooms.slice();updated.splice(index-1,0,updated.splice(index,1)[0])
-                        rooms=updated;hub.storeRooms(accountUid,activeId,rooms.map(r=>r.id))
-                    }}
-                }
+        ServerRail {
+            id:serverRail
+            visible:!expanded&&!!accountUid
+            entries:win.rooms;colors:win.roomColors;selectedRoom:win.activeId;icons:win.roomIcons
+            onActivate:id=>win.viewRoom(id)
+            onProfile:id=>{
+                if(id===activeId)win.openProfile("")
+                else if(!pendingView&&!sending){profileAfterView=id;win.viewRoom(id)}
             }
-            RemoteButton {text:"Вступить";Layout.fillWidth:true;onClicked:joinPanel.open()}
-            RemoteButton {text:"Покинуть";visible:!!activeId&&!creator;Layout.fillWidth:true;onClicked:leavePanel.open()}
-            RemoteButton {text:"Настройки";Layout.fillWidth:true;onClicked:soundDialog.open()}
-            RemoteButton {text:"Выйти";Layout.fillWidth:true;onClicked:hub.logout()}
+            onMenuRequested:remoteMenu.open()
+            onReordered:items=>{rooms=items;hub.storeRooms(accountUid,activeId,items.map(r=>r.id))}
         }
         ColumnLayout {
             visible:!!accountUid&&!activeId;Layout.fillWidth:true;Layout.fillHeight:true
@@ -864,10 +848,61 @@ ApplicationWindow {
         RoomPage { id: stage;Layout.minimumWidth:280;Layout.preferredWidth:600;visible:!accountUid||!!activeId }
         MembersPanel { id: membersPanel;visible:!expanded&&(!accountUid||!!activeId) }
     }
-    Dialog {
-        id:leavePanel;modal:true;anchors.centerIn:Overlay.overlay;title:"Покинуть "+serverName+"?"
-        standardButtons:Dialog.Yes|Dialog.No
-        onAccepted:hub.send({op:"leave"})
+    Popup {
+        id:remoteMenu;parent:Overlay.overlay;modal:true;focus:true;padding:8;width:222
+        x:serverRail.mapToItem(parent,serverRail.width+8,0).x;y:serverRail.mapToItem(parent,0,0).y
+        background:Rectangle {radius:15;color:win.surface;border.color:win.line}
+        contentItem:ColumnLayout {
+            spacing:6
+            RemoteButton {text:"Вступить на сервер";Layout.fillWidth:true;onClicked:{remoteMenu.close();joinPanel.open()}}
+            RemoteButton {text:"Выйти из аккаунта";danger:true;Layout.fillWidth:true;onClicked:{remoteMenu.close();hub.logout()}}
+        }
+    }
+    Popup {
+        id:serverPrompt;parent:Overlay.overlay;modal:true;focus:true;anchors.centerIn:parent
+        width:424;padding:22
+        property string target:""
+        property bool switching:false
+        function showFor(call){
+            switching=call
+            target=activeId
+            open()
+        }
+        background:Rectangle {radius:18;color:win.surface;border.color:win.line}
+        contentItem:ColumnLayout {
+            spacing:16
+            LabelText {text:serverPrompt.switching?"Сменить голосовой канал?":"Покинуть сервер?";font.pixelSize:21;font.bold:true}
+            Rectangle {
+                radius:12;color:win.input;Layout.fillWidth:true;implicitHeight:68
+                RowLayout {
+                    anchors.fill:parent;anchors.margins:12;spacing:12
+                    Rectangle {
+                        id:leaveIcon;implicitWidth:44;implicitHeight:44;radius:10;color:roomIcon?"transparent":win.profilePalette[win.roomColor-1]||win.brandColor
+                        LabelText {anchors.centerIn:parent;visible:!roomIcon;text:Array.from(serverName||"?")[0].toUpperCase();font.pixelSize:20;font.bold:true;color:leaveIcon.color.r*.299+leaveIcon.color.g*.587+leaveIcon.color.b*.114>.61?"#17171b":"white"}
+                        Image {anchors.fill:parent;source:roomIcon?hub.imageUrl(roomIcon):""}
+                    }
+                    LabelText {Layout.fillWidth:true;Layout.minimumWidth:0;text:serverName;font.bold:true;font.pixelSize:16;elide:Text.ElideRight}
+                }
+            }
+            LabelText {
+                Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim
+                text:serverPrompt.switching?"Текущий звонок завершится, и вы подключитесь к голосовому каналу этого сервера.":"Вы потеряете доступ к чату и голосовому каналу. Ваш аккаунт и отправленные сообщения сохранятся."
+            }
+            RowLayout {
+                Layout.fillWidth:true;spacing:10
+                RemoteButton {text:"Отмена";Layout.fillWidth:true;onClicked:serverPrompt.close()}
+                RemoteButton {
+                    text:serverPrompt.switching?"Перейти":"Покинуть сервер";danger:!serverPrompt.switching;Layout.fillWidth:true
+                    enabled:!!serverPrompt.target&&activeId===serverPrompt.target&&(serverPrompt.switching?joined&&voiceId!==activeId&&!voiceLocked:!creator)
+                    background:Rectangle {radius:10;color:Qt.alpha(serverPrompt.switching?win.accent:win.negative,parent.hovered ? 0.23 : 0.13)}
+                    onClicked:{
+                        serverPrompt.close()
+                        if(serverPrompt.switching){toggleJoin();openVoice()}
+                        else hub.send({op:"leave",serverId:serverPrompt.target})
+                    }
+                }
+            }
+        }
     }
     FormatMenu { id: formatMenu }
     ProfileCard { id: mini }

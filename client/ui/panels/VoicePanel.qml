@@ -8,11 +8,6 @@ Rectangle {
     Snowfall {}
     ColumnLayout {
         anchors.fill:parent;anchors.margins:16;spacing:14
-        RemoteButton {
-            visible:joined;Layout.fillWidth:true
-            text:"Голос · "+win.roomTitle(win.voiceId)
-            onClicked:win.showCall()
-        }
         ServerHeader {
             title:serverName;tint:win.profilePalette[win.roomColor-1]||win.brandColor;backgroundTint:win.profilePalette[win.bannerColor-1]||tint;logo:roomIcon;banner:roomBanner;Layout.fillWidth:true
             Layout.preferredHeight:Math.max(84,Math.min(112,win.height*0.135))
@@ -29,21 +24,21 @@ Rectangle {
         }
         Button {
             Layout.fillWidth:true;implicitHeight:26;enabled:joined||!voiceLocked
-            contentItem:LabelText {text:win.voiceTitle(joined?win.voiceId:win.activeId).toUpperCase()+"   |   "+voicePeople.length;color:voiceSpace?accent:win.dim;font.pixelSize:12;font.bold:true
+            contentItem:LabelText {text:win.voiceTitle(win.activeId).toUpperCase()+"   |   "+win.roomVoicePeople.length;color:voiceSpace?accent:win.dim;font.pixelSize:12;font.bold:true
                 LabelText {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.family:bootstrap.name;text:"\uf285";color:parent.color}
             }
             background:Rectangle {radius:9;color:parent.hovered?tint:"transparent";SnowCap {}}
             onClicked:openVoice()
         }
         Rectangle {
-            visible:!!firstScreen;Layout.fillWidth:true;implicitHeight:Math.min(win.height*.14,112);radius:12;color:input
+            visible:joined&&voiceId===activeId&&!!firstScreen;Layout.fillWidth:true;implicitHeight:Math.min(win.height*.14,112);radius:12;color:input
             Cover {anchors.fill:parent;anchors.margins:3;fillMode:Image.PreserveAspectFit;mediaSource:shots[firstScreen]?.image||""}
             LabelText {anchors.centerIn:parent;font.family:bootstrap.name;text:"\uf341";font.pixelSize:22;color:shots[firstScreen]?"white":ink}
             MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:openVoice()}
         }
         ListView {
-            Layout.fillHeight:true;Layout.fillWidth:true;model:voicePeople;clip:true;spacing:12
-            LabelText {visible:!voicePeople.length;text:"Здесь пока никого нет";color:win.dim;font.pixelSize:13}
+            Layout.fillHeight:true;Layout.fillWidth:true;model:win.roomVoicePeople;clip:true;spacing:12
+            LabelText {visible:!win.roomVoicePeople.length;text:"Здесь пока никого нет";color:win.dim;font.pixelSize:13}
             delegate:ColumnLayout {
                 id:person
                 width:ListView.view.width;spacing:2
@@ -81,9 +76,16 @@ Rectangle {
             LabelText {text:clockText(callDuration);color:positive;font.pixelSize:13}
         }
         Rectangle {
-            Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?151:62;color:input;radius:13;border.color:line
+            Layout.fillWidth:true;id:voicePanel;implicitHeight:joined?184:62;color:input;radius:13;border.color:line
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:9;spacing:7
+                Button {
+                    visible:joined;Layout.fillWidth:true;implicitHeight:26
+                    background:Rectangle {radius:8;color:parent.hovered?win.tint:"transparent"}
+                    contentItem:LabelText {text:win.roomTitle(win.voiceId)+"  ·  "+win.voiceTitle(win.voiceId);color:win.positive;elide:Text.ElideRight;font.pixelSize:13;font.bold:true}
+                    onClicked:win.showCall()
+                    ToolTip.visible:hovered;ToolTip.text:"Вернуться к звонку"
+                }
                 RowLayout {
                     visible:win.joined;Layout.fillWidth:true;spacing:8
                     Rectangle {

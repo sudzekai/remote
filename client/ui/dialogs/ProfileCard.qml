@@ -59,6 +59,7 @@ Popup {
         }
         RemoteButton {visible:!mini.personal;readonly property bool silent:(mini.currentRoom.mutedUntil||0)>Date.now()
             text:silent?"Включить уведомления":"Без уведомлений на час";Layout.fillWidth:true;onClicked:{hub.send({op:"silence",seconds:silent?0:3600});mini.close()}}
+        RemoteButton {visible:!mini.personal&&!win.creator;text:"Покинуть сервер";danger:true;Layout.fillWidth:true;onClicked:{mini.close();serverPrompt.showFor(false)}}
         RemoteButton {highContrast:true;text:"Закрыть";Layout.fillWidth:true;onClicked:mini.close()}
     }
 }
