@@ -9,17 +9,12 @@ Rectangle {
     ColumnLayout {
         anchors.fill:parent;anchors.margins:16;spacing:14
         RemoteButton {
-            Layout.fillWidth:true;implicitHeight:36;text:"Remote"
-            onClicked:serverDrawer.open()
-            contentItem:Item {
-                Row {anchors.centerIn:parent;spacing:8
-                    Image {source:"qrc:/remote.png";width:21;height:21;mipmap:true}
-                    LabelText {anchors.verticalCenter:parent.verticalCenter;text:"Remote";font.bold:true;font.pixelSize:15}
-                }
-            }
+            visible:joined;Layout.fillWidth:true
+            text:"Голос · "+win.roomTitle(win.voiceId)
+            onClicked:win.showCall()
         }
         ServerHeader {
-            title:serverName;logo:roomIcon;banner:roomBanner;Layout.fillWidth:true
+            title:serverName;tint:win.profilePalette[win.roomColor-1]||win.brandColor;backgroundTint:win.profilePalette[win.bannerColor-1]||tint;logo:roomIcon;banner:roomBanner;Layout.fillWidth:true
             Layout.preferredHeight:Math.max(84,Math.min(112,win.height*0.135))
             Button {
                 id:serverSwitch;anchors.fill:parent;hoverEnabled:true
@@ -34,7 +29,7 @@ Rectangle {
         }
         Button {
             Layout.fillWidth:true;implicitHeight:26;enabled:joined||!voiceLocked
-            contentItem:LabelText {text:"ГОЛОСОВОЙ ЧАТ   |   "+voicePeople.length;color:voiceSpace?accent:win.dim;font.pixelSize:12;font.bold:true
+            contentItem:LabelText {text:win.voiceTitle(joined?win.voiceId:win.activeId).toUpperCase()+"   |   "+voicePeople.length;color:voiceSpace?accent:win.dim;font.pixelSize:12;font.bold:true
                 LabelText {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.family:bootstrap.name;text:"\uf285";color:parent.color}
             }
             background:Rectangle {radius:9;color:parent.hovered?tint:"transparent";SnowCap {}}
@@ -157,7 +152,7 @@ Rectangle {
         Button {
             id:accountCard
             Layout.fillWidth:true;implicitHeight:60;padding:9;hoverEnabled:true
-            readonly property string nickname:people.find(p=>p.id===me)?.name||me
+            readonly property string nickname:win.accountProfile.name||people.find(p=>p.id===me)?.name||me
             Accessible.name:"Настройки аккаунта · "+nickname
             background:Rectangle {radius:13;color:accountCard.hovered?tint:input;border.color:accountCard.activeFocus?accent:line;SnowCap {}}
             contentItem:RowLayout {

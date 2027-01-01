@@ -13,7 +13,11 @@ func (p *peer) bindIdentity(pub []byte) bool {
 	if !rtc.ValidJoin(p.space.id, p.id, pub) || hex.EncodeToString(pub[64:80]) != p.sid {
 		return false
 	}
-	gs := p.db.Users[p.id].Grants
+	source := p.space
+	if p.parent != nil {
+		source = p.parent.space
+	}
+	gs := source.db.Users[p.id].Grants
 	g, ok := gs[p.sid]
 	if !ok || g.Browser {
 		return false
@@ -25,7 +29,7 @@ func (p *peer) bindIdentity(pub []byte) bool {
 	g.MediaIdentity = identity
 	next := maps.Clone(gs)
 	next[p.sid] = g
-	return p.storeGrants(p.id, next)
+	return source.storeGrants(p.id, next)
 }
 
 // Called under the room lock before enabling sources. A replacement of a

@@ -13,10 +13,14 @@ import (
 )
 
 type registrationPolicy struct {
-	Video      videoLimits
-	Storage    storageLimits
-	InviteOnly bool
-	Codes      map[string]int64
+	ChatName, VoiceName string
+	Color, BannerColor  int
+	RegistrationClosed  bool
+	Invitations         map[string]roomTicket
+	Video               videoLimits
+	Storage             storageLimits
+	InviteOnly          bool
+	Codes               map[string]int64
 }
 
 func (s *space) mode() string {
@@ -67,7 +71,11 @@ func (s *space) register(q request, hash string, staff bool) string {
 		s.db.Policy.Codes = maps.Clone(old.Codes)
 		delete(s.db.Policy.Codes, key)
 	}
-	s.db.Users[q.Login] = newAccount(q.Name, hash)
+	u := newAccount(q.Name, hash)
+	if s.id == rootID {
+		u.UID = newID()
+	}
+	s.db.Users[q.Login] = u
 	if s.save() != nil {
 		delete(s.db.Users, q.Login)
 		s.db.Policy = old

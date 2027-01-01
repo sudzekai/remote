@@ -11,7 +11,7 @@
 
 void Bridge::attachUrls(QVariantList urls) {
     for(const auto &item:urls){
-        if(drafts.size()>=5){emit note("Не более пяти вложений");break;}
+        if(std::count_if(drafts.cbegin(),drafts.cend(),[this](auto j){return j->server==viewId;})>=5){emit note("Не более пяти вложений");break;}
         auto path=item.toUrl().toLocalFile();
         if(QFileInfo(path).isFile())attach(path);else emit note("Выберите локальный файл");
     }
@@ -41,12 +41,12 @@ bool Bridge::pasteAttachment() {
     for(auto url:mime->urls())if(url.isLocalFile())list.append(url);
     if(!list.isEmpty()){attachUrls(list);return true;}
     if(!mime->hasImage())return false;
-    if(drafts.size()>=5){emit note("Не более пяти вложений");return true;}
+    if(std::count_if(drafts.cbegin(),drafts.cend(),[this](auto j){return j->server==viewId;})>=5){emit note("Не более пяти вложений");return true;}
     attach(scratch.filePath("Remote-"+uuid()+".png"),QGuiApplication::clipboard()->image());return true;
 }
 
 void Bridge::draftAction(QString id,QString action) {
-    for(auto j:std::as_const(drafts))if(j->id==id){
+    for(auto j:std::as_const(drafts))if(j->id==id&&j->server==viewId){
         stopJob(j,true);
         if(action=="remove"){drafts.removeOne(j);stopJob(j,false);changed();}
         else{if(action=="toggle")j->original=!j->original;prepare(j);}
@@ -55,15 +55,17 @@ void Bridge::draftAction(QString id,QString action) {
 }
 
 void Bridge::batchResult(bool ok) {
-    if(ok){for(auto j:drafts)stopJob(j,false);drafts.clear();}
-    else for(auto j:drafts)j->state="error";
+    for(auto j:QList<Job>(drafts))if(j->server==viewId){
+        if(ok){stopJob(j,false);drafts.removeOne(j);}
+        else j->state="error";
+    }
     changed();
 }
 
 void Bridge::fetchFile(QVariantMap f,QString action) {
     auto id=f["file"].toString();
     if(accessToken.isEmpty()||!QRegularExpression("^[a-f0-9]{32}$").match(id).hasMatch())return;
-    for(auto j:std::as_const(downloads))if(j->id==id){
+    for(auto j:std::as_const(downloads))if(j->id==id&&j->server==viewId){
         if(action=="cancel"){
             stopJob(j,false);j->state="cancelled";changed(j);pump(true);return;
         }
@@ -80,7 +82,7 @@ void Bridge::fetchFile(QVariantMap f,QString action) {
         if((action=="auto"&&j->state!="ready")||action=="check"||j->state=="queued"||j->state=="active")return;
         downloads.removeOne(j);break;
     }
-    auto j=std::make_shared<Transfer>();j->id=id;j->down=true;j->kind=f["kind"].toString();
+    auto j=std::make_shared<Transfer>();j->server=viewId;j->id=id;j->down=true;j->kind=f["kind"].toString();
     j->name=cleanName(f["filename"].toString());j->size=f["size"].toLongLong();
     auto digest=f["digest"].toString();
     if(QRegularExpression("^[a-f0-9]{64}$").match(digest).hasMatch())j->digest=digest;
@@ -96,9 +98,10 @@ QString Bridge::uuid() {return QUuid::createUuid().toString(QUuid::Id128);}
 
 QString Bridge::destination() {return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)+"/Remote Downloads";}
 
-QNetworkRequest Bridge::request(QString id) {
+QNetworkRequest Bridge::request(QString id,QString server) {
     QNetworkRequest r(QUrl("https://"+loginAddress+"/web/files/"+id));
     r.setPeerVerifyName(host);
+    r.setRawHeader("X-Remote-Server",server.toUtf8());
     r.setRawHeader("Host",host.toUtf8());
     r.setRawHeader("Authorization","Bearer "+accessToken.toUtf8());
     r.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
@@ -109,7 +112,7 @@ QNetworkRequest Bridge::request(QString id) {
 void Bridge::changed(Job j) {
     if(j&&j->down){emit downloadChanged(j->id,j->data());return;}
     QVariantList items;
-    for(auto f:drafts)items.append(f->data());
+    for(auto f:drafts)if(f->server==viewId)items.append(f->data());
     emit draftsChanged(items);
 }
 
@@ -127,7 +130,7 @@ void Bridge::stopJob(Job j,bool discard) {
         if(!discard&&QFileInfo(j->path).absolutePath()==scratch.path())QFile::remove(j->path);
     }
     if(discard&&!j->down&&!j->key.isEmpty()&&!accessToken.isEmpty())
-        net.deleteResource(request(j->key));
+        net.deleteResource(request(j->key,j->server));
 }
 
 void Bridge::resetTransfers() {
@@ -218,7 +221,7 @@ void Bridge::pump(bool down) {
             QDir().mkpath(destination());
             j->sink=std::make_unique<QTemporaryFile>(destination()+"/.remote-XXXXXX.part");
             if(!j->sink->open()){fail(j,"Нет доступа к папке");continue;}
-            j->reply=net.get(request(j->id));
+            j->reply=net.get(request(j->id,j->server));
             j->reply->setReadBufferSize(262144);
             connect(j->reply,&QIODevice::readyRead,this,[this,j]{drain(j);});
         }else{
@@ -228,7 +231,7 @@ void Bridge::pump(bool down) {
                 delete src;fail(j,"Нужен непустой файл до "+QString::number(fileLimit>>20)+" МБ");continue;
             }
             j->size=src->size();
-            auto req=request(j->key);
+            auto req=request(j->key,j->server);
             req.setHeader(QNetworkRequest::ContentLengthHeader,j->size);
             req.setHeader(QNetworkRequest::ContentTypeHeader,"application/octet-stream");
             req.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute,true);
@@ -277,7 +280,7 @@ void Bridge::prepare(Job j,QImage clipboard) {
 
 void Bridge::attach(QString path,QImage img) {
     if(accessToken.isEmpty()||!scratch.isValid())return;
-    auto j=std::make_shared<Transfer>();j->id=uuid();j->path=path;j->name=QFileInfo(path).fileName();
+    auto j=std::make_shared<Transfer>();j->server=viewId;j->id=uuid();j->path=path;j->name=QFileInfo(path).fileName();
     j->kind=ClientRules::attachmentKind(path);
     drafts.append(j);
     if(j->kind=="video")posters.add(j->id,QUrl::fromLocalFile(path));

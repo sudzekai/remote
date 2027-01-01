@@ -8,14 +8,19 @@ import (
 )
 
 type account struct {
-	Grants            map[string]grant `json:",omitempty"`
-	VoiceMS, Messages int64
-	Limits            map[string]int64
-	Color             int
-	Created, LastSeen int64
-	Name, Hash        string
-	Banned            bool
-	Admin             bool
+	UID                   string `json:",omitempty"`
+	Left                  bool   `json:",omitempty"`
+	Read                  int64  `json:",omitempty"`
+	Alerts, ChannelAlerts int
+	MutedUntil            int64            `json:",omitempty"`
+	Grants                map[string]grant `json:",omitempty"`
+	VoiceMS, Messages     int64
+	Limits                map[string]int64
+	Color                 int
+	Created, LastSeen     int64
+	Name, Hash            string
+	Banned                bool
+	Admin                 bool
 }
 type state struct {
 	Policy  registrationPolicy

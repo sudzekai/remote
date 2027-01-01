@@ -26,8 +26,8 @@ Popup {
             onClicked:{hub.muteUser(memberMenu.targetId,!win.localMuted(memberMenu.targetId));muteRevision++;memberMenu.close()}
         }
         RemoteButton {visible:memberMenu.manage&&!memberMenu.blocked;Layout.fillWidth:true;text:"Ограничения";onClicked:{limitDialog.uid=memberMenu.targetId;memberMenu.close();moderationInfo="";limitDialog.open()}}
-        RemoteButton {visible:memberMenu.manage&&!memberMenu.who.admin;Layout.fillWidth:true;text:"Удалить аккаунт";danger:true;onClicked:{deleteDialog.ask("deleteAccount",memberMenu.targetId);memberMenu.close()}}
-        RemoteButton {visible:memberMenu.manage&&!memberMenu.who.away&&!memberMenu.blocked;Layout.fillWidth:true;text:"Отключить от сервера";onClicked:memberMenu.act("kick")}
+        RemoteButton {visible:memberMenu.manage;Layout.fillWidth:true;text:memberMenu.who.admin?"Снять права":"Назначить администратором";onClicked:memberMenu.act("role",!memberMenu.who.admin)}
+        RemoteButton {visible:memberMenu.manage&&!memberMenu.blocked;Layout.fillWidth:true;text:"Исключить из сервера";onClicked:memberMenu.act("kick")}
         RemoteButton {visible:memberMenu.manage;Layout.fillWidth:true;danger:!memberMenu.blocked
             text:memberMenu.blocked?"Разблокировать":"Заблокировать"
             onClicked:memberMenu.act(memberMenu.blocked?"unban":"ban")}

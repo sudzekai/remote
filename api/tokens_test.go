@@ -95,8 +95,8 @@ func TestLoopbackClient(t *testing.T) {
 	if exe == "" && script == "" {
 		t.Skip("optional Windows or browser client")
 	}
-	s := testSpace(t)
-	h := testCatalog(s)
+	h := unifiedFixture(t)
+	s := h.root
 	socket, err := net.ListenPacket("udp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,9 @@ import (
 )
 
 type space struct {
+	iconPreview  string
+	clients      map[*peer]bool
+	unified      bool
 	voiceEpoch   string
 	voiceMembers map[string][]byte
 	calls        callStats
@@ -30,6 +33,7 @@ type space struct {
 	sql          *sql.DB
 }
 type catalog struct {
+	root        *space
 	mediaAPI    *w.API
 	mu          sync.RWMutex // Always lock the catalog before a space.
 	sql         *sql.DB
@@ -91,7 +95,7 @@ func (h *catalog) load() error {
 	if e != nil && e != sql.ErrNoRows {
 		return e
 	}
-	if rev > 1 {
+	if rev > 2 {
 		return errors.New("newer database revision")
 	}
 	if rev == 0 {
@@ -104,11 +108,18 @@ func (h *catalog) load() error {
 				return e
 			}
 		}
+		_, stateErr := os.Stat("state.json")
 		if e = h.importLegacy(); e != nil {
 			return e
 		}
+		if os.IsNotExist(stateErr) && h.owner == "admin" {
+			if e = h.bootstrapRoot(); e != nil {
+				return e
+			}
+			rev = 2
+		}
 	}
-	if h.owner != *admin {
+	if h.owner != *admin && !(rev == 2 && h.owner == "admin" && *migrationFile != "") {
 		return errors.New("configured creator differs from database owner")
 	}
 	if _, e = h.sql.Exec("CREATE TABLE IF NOT EXISTS remote_registration (server_id VARCHAR(32) PRIMARY KEY,policy MEDIUMBLOB NOT NULL)"); e != nil {
@@ -119,6 +130,11 @@ func (h *catalog) load() error {
 	}
 	if _, e = h.sql.Exec("CREATE TABLE IF NOT EXISTS remote_stats (server_id VARCHAR(32) PRIMARY KEY, voice_ms BIGINT NOT NULL, messages BIGINT NOT NULL)"); e != nil {
 		return e
+	}
+	if rev == 2 {
+		if err := h.loadRoot(); err != nil {
+			return err
+		}
 	}
 	rows, e := h.sql.Query("SELECT id,display_name,closed FROM remote_servers")
 	if e != nil {
@@ -143,8 +159,15 @@ func (h *catalog) load() error {
 	}
 	rows.Close()
 	for _, s := range h.rooms {
+		s.unified = rev == 2
 		if e = s.readRecords(); e != nil {
 			return e
+		}
+		if s.unified {
+			s.iconPreview = thumbnail(s.brand.Icon)
+			if e = h.project(s); e != nil {
+				return e
+			}
 		}
 		if e = s.loadStats(); e != nil {
 			return e
@@ -212,11 +235,11 @@ func (s *space) readRecords() error {
 		}
 		rows.Close()
 	}
-	if s.db.Users[*admin].Hash == "" {
+	if !s.unified && s.db.Users[*admin].Hash == "" {
 		return fmt.Errorf("missing creator for %s", s.id)
 	}
 	for id, u := range s.db.Users {
-		if u.Color < 1 || u.Color > 10 {
+		if !s.unified && (u.Color < 1 || u.Color > 10) {
 			u.Color = randomColor()
 			if err := s.updateAccount(id, u); err != nil {
 				return err
@@ -295,6 +318,9 @@ func (s *space) write(create bool) error {
 	return tx.Commit()
 }
 func (s *space) persist(tx *sql.Tx, create bool) error {
+	if s.id == rootID {
+		return s.persistRoot(tx)
+	}
 	q := "UPDATE remote_servers SET name_key=?,display_name=?,closed=? WHERE id=?"
 	if create {
 		q = "INSERT INTO remote_servers (name_key,display_name,closed,id) VALUES (?,?,?,?)"
@@ -315,7 +341,10 @@ func (s *space) persist(tx *sql.Tx, create bool) error {
 		}
 	}
 	for id, u := range s.db.Users {
-		b, e := json.Marshal(u)
+		if s.unified && id == *admin {
+			continue
+		}
+		b, e := s.memberData(u)
 		if e != nil {
 			return e
 		}

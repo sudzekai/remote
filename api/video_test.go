@@ -87,3 +87,56 @@ func TestPreviewOnce(t *testing.T) {
 		t.Fatal("idle")
 	}
 }
+func TestVoiceSurvivesWorkspaceSwitch(t *testing.T) {
+	h := unifiedFixture(t)
+	a, b := h.resolve(""), h.resolve("Other")
+	var devices []*peer
+	for _, id := range []string{"sudzekai", "admin"} {
+		pair, ok := h.root.issue(id, "", false)
+		if !ok {
+			t.Fatal("token")
+		}
+		p := &peer{id: id, space: h.root, sid: tokenID(pair.Access), out: make(chan []byte, 1024), children: map[string]*peer{}}
+		p.until.Store(h.root.db.Users[id].Grants[p.sid].Until)
+		h.root.attach(p)
+		h.directory(p)
+		devices = append(devices, p)
+		child := p.children[a.id]
+		child.voice = true
+		media, err := rtc.NewSession(nil, id, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		child.media = media
+		defer media.Close()
+	}
+	send := func(p *peer, q request) {
+		if !h.route(p, q, wireRequest(q)) {
+			t.Fatal("closed")
+		}
+	}
+	publisher, viewer := devices[0], devices[1]
+	src, dst := publisher.children[a.id], viewer.children[a.id]
+	before, receiver := src.media, dst.media
+	for _, op := range []string{"share", "camera"} {
+		send(publisher, request{Op: op, Value: true, ServerID: a.id})
+	}
+	send(viewer, request{Op: "watch", Live: []string{"Vsudzekai", "Csudzekai"}, ServerID: a.id})
+	for i := 0; i < 60; i++ {
+		id := b.id
+		if i%2 == 1 {
+			id = a.id
+		}
+		send(publisher, request{Op: "view", ServerID: id})
+		if !src.voice || !src.screen || !src.camera || src.media != before || dst.media != receiver || len(dst.subscriptions()) != 4 {
+			t.Fatalf("lost streams after switch %d", i)
+		}
+		if len(publisher.children[b.id].subscriptions()) != 0 {
+			t.Fatal("cross-room media")
+		}
+	}
+	send(viewer, request{Op: "ban", ServerID: a.id, Target: publisher.id})
+	if publisher.children[a.id] != nil || publisher.children[b.id] == nil || src.media != nil || len(dst.subscriptions()) != 0 {
+		t.Fatal("revocation")
+	}
+}

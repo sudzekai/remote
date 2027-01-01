@@ -41,6 +41,12 @@ func (h *catalog) tokenRoom(t string) (*space, string) {
 	if len(parts) != 4 || len(t) > 220 || parts[0] == "" || !valid.MatchString(parts[1]) {
 		return nil, ""
 	}
+	if h.root != nil {
+		if parts[0] != rootID {
+			return nil, ""
+		}
+		return h.root, parts[1]
+	}
 	return h.lookup("", parts[0]), parts[1]
 }
 
@@ -51,7 +57,26 @@ func (s *space) storeGrants(login string, grants map[string]grant) bool {
 		return false
 	}
 	u.Grants = grants
-	return s.updateAccount(login, u) == nil
+	if s.updateAccount(login, u) != nil {
+		return false
+	}
+	for device := range s.clients {
+		if device.id != login {
+			continue
+		}
+		if _, ok := grants[device.sid]; !ok && device.until.Load() != 0 {
+			device.until.Store(0)
+			for _, c := range device.children {
+				c.mu.Lock()
+				c.detach(c)
+				c.mu.Unlock()
+			}
+			if device.sid != "" {
+				device.SetReadDeadline(time.Now())
+			}
+		}
+	}
+	return true
 }
 func (s *space) revokeGrant(login, id string) bool {
 	gs := maps.Clone(s.db.Users[login].Grants)
@@ -123,6 +148,9 @@ func (s *space) issue(login, refresh string, browser bool) (tokenPair, bool) {
 	return pair, true
 }
 func (p *peer) validGrant() bool {
+	if p.parent != nil {
+		return p.parent.until.Load() > time.Now().UnixMilli()
+	}
 	g, ok := p.db.Users[p.id].Grants[p.sid]
 	return ok && g.Until > time.Now().UnixMilli()
 }
@@ -131,10 +159,11 @@ func (p *peer) armExpiry() {
 		p.expiry.Stop()
 	}
 	g := p.db.Users[p.id].Grants[p.sid]
+	p.until.Store(g.Until)
 	p.expiry = time.AfterFunc(time.Until(time.UnixMilli(g.Until)), func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.online[p.id] == p && !p.validGrant() {
+		if (p.online[p.id] == p || p.clients[p]) && !p.validGrant() {
 			p.Close()
 		}
 	})

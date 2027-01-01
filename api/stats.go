@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
 	"log"
 	"time"
 )
@@ -17,7 +16,10 @@ type callStats struct {
 }
 
 func (s *space) writeMember(tx *sql.Tx, id string, u account) error {
-	data, e := json.Marshal(u)
+	if s.unified && id == *admin {
+		return nil
+	}
+	data, e := s.memberData(u)
 	if e != nil {
 		return e
 	}

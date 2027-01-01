@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"golang.org/x/crypto/bcrypt"
+	"maps"
 	"net"
 	"os"
 	"sort"
@@ -85,7 +86,7 @@ func (h *catalog) control(c net.Conn, scan *bufio.Scanner, q request) {
 		}
 		id, msg := h.manage(q)
 		switch q.Op {
-		case "create", "configure", "appearance", "remove", "reset", "setAdmin", "clear", "stop", "videoLimits", "storage", "eraseFiles":
+		case "globalBan", "registration", "addMember", "removeMember", "rootInvite", "create", "configure", "appearance", "remove", "reset", "setAdmin", "clear", "stop", "videoLimits", "storage", "eraseFiles":
 			kind := "admin"
 			if strings.HasPrefix(msg, "Ошибка") || strings.HasPrefix(msg, "Не удалось") {
 				kind = "error"
@@ -94,7 +95,12 @@ func (h *catalog) control(c net.Conn, scan *bufio.Scanner, q request) {
 			if scope == "" && len(q.Server) <= 32 {
 				scope = q.Server
 			}
-			events.record(kind, scope, h.owner, q.Op, msg)
+			if q.Op == "rootInvite" {
+				msgForLog := "выдача приглашения"
+				events.record(kind, scope, h.owner, q.Op, msgForLog)
+			} else {
+				events.record(kind, scope, h.owner, q.Op, msg)
+			}
 		}
 		if !send(h.list(id, msg)) {
 			return
@@ -108,9 +114,25 @@ func (h *catalog) list(id, msg string) M {
 	for _, s := range h.rooms {
 		s.mu.Lock()
 		item := M{"id": s.id, "name": s.db.Name, "mode": s.mode(), "closed": s.db.Closed, "users": len(s.db.Users), "online": len(s.online)}
+		if s.unified {
+			total, online := 0, 0
+			for login, m := range s.db.Users {
+				if login != h.owner && !m.Left && !m.Banned {
+					total++
+					if s.online[login] != nil {
+						online++
+					}
+				}
+			}
+			item["users"] = total
+			item["online"] = online
+		}
 		if s.id == id {
 			users := []M{}
 			for login, u := range s.db.Users {
+				if s.unified && (login == h.owner || u.Left && !u.Banned) {
+					continue
+				}
 				m := s.member(login)
 				m["banned"] = u.Banned
 				users = append(users, m)
@@ -126,7 +148,14 @@ func (h *catalog) list(id, msg string) M {
 		list = append(list, item)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i]["name"].(string) < list[j]["name"].(string) })
-	return M{"op": "catalog", "rooms": list, "id": id, "text": msg}
+	response := M{"op": "catalog", "rooms": list, "id": id, "text": msg}
+	if h.root != nil {
+		h.root.mu.Lock()
+		defer h.root.mu.Unlock()
+		response["accounts"] = h.accounts()
+		response["registration"] = h.root.mode()
+	}
+	return response
 }
 func (h *catalog) manage(q request) (string, string) {
 	id := q.Server
@@ -136,7 +165,7 @@ func (h *catalog) manage(q request) (string, string) {
 	}
 	const failed = "Не удалось сохранить изменения"
 	var hash []byte
-	if q.Op == "create" || q.Op == "reset" {
+	if q.Op == "create" && h.root == nil || q.Op == "reset" {
 		if len(q.Password) < 8 || len(q.Password) > 72 {
 			return id, "Пароль должен занимать 8–72 байта"
 		}
@@ -154,6 +183,15 @@ func (h *catalog) manage(q request) (string, string) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.root != nil {
+		h.root.mu.Lock()
+		defer h.root.mu.Unlock()
+		defer h.refreshDirectories("")
+		switch q.Op {
+		case "reset", "globalBan", "registration", "addMember", "removeMember", "rootInvite":
+			return id, h.globalAction(q, string(hash))
+		}
+	}
 	var s *space
 	for _, candidate := range h.rooms {
 		if candidate.id == id {
@@ -177,6 +215,13 @@ func (h *catalog) manage(q request) (string, string) {
 	}
 	if q.Op == "create" {
 		s = newSpace(h.sql, newID(), state{Name: name, Closed: q.Value, Users: map[string]account{h.owner: newAccount(h.owner, string(hash))}})
+		if h.root != nil {
+			s.unified = true
+			s.db.Users = map[string]account{}
+			if h.project(s) != nil {
+				return id, failed
+			}
+		}
 		s.db.Policy.InviteOnly = q.Mode == "invite"
 		if s.write(true) != nil {
 			return id, failed
@@ -235,11 +280,29 @@ func (h *catalog) manage(q request) (string, string) {
 		if name != s.db.Name {
 			return id, "Для удаления введите точное имя сервера"
 		}
+		if s.unified {
+			s.trackCalls(time.Now(), true)
+		}
 		tx, e := h.sql.Begin()
 		if e != nil {
 			return id, failed
 		}
 		defer tx.Rollback()
+		var archived map[string]account
+		if s.unified {
+			archived = maps.Clone(h.root.db.Users)
+			for login, m := range s.db.Users {
+				a := archived[login]
+				a.Messages += m.Messages
+				a.VoiceMS += m.VoiceMS
+				archived[login] = a
+			}
+			temp := globalSpace(h.sql)
+			temp.db.Users = archived
+			if temp.persistRoot(tx) != nil {
+				return id, failed
+			}
+		}
 		for _, query := range []string{"DELETE FROM remote_stats WHERE server_id=?", "DELETE FROM remote_registration WHERE server_id=?", "DELETE FROM remote_brand WHERE server_id=?", "DELETE FROM remote_members WHERE server_id=?", "DELETE FROM remote_messages WHERE server_id=?", "DELETE FROM remote_servers WHERE id=?"} {
 			if _, e = tx.Exec(query, id); e != nil {
 				return id, failed
@@ -249,6 +312,13 @@ func (h *catalog) manage(q request) (string, string) {
 			return id, failed
 		}
 		s.deleted = true
+		if s.unified {
+			h.root.db.Users = archived
+			for p := range s.clients {
+				p.send(wire(M{"op": "revoked"}))
+				s.detach(p)
+			}
+		}
 		delete(h.rooms, key(name))
 		for _, p := range s.online {
 			p.Close()
@@ -265,7 +335,7 @@ func (h *catalog) manage(q request) (string, string) {
 		return "", "Сервер удалён"
 	case "reset", "setAdmin":
 		u, ok := s.db.Users[q.Target]
-		if !ok || q.Target == h.owner && q.Op == "setAdmin" || q.Op == "setAdmin" && u.Banned {
+		if !ok || u.Left || q.Target == h.owner && q.Op == "setAdmin" || q.Op == "setAdmin" && u.Banned {
 			return id, "Действие недоступно"
 		}
 		old := u

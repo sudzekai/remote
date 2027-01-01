@@ -39,7 +39,7 @@ func (s *space) fits(n int64) bool {
 }
 func (s *space) reserved() int64 {
 	var n int64
-	for _, p := range s.online {
+	for _, p := range s.listeners() {
 		for _, d := range p.drafts {
 			n += number(d.meta["size"])
 		}
@@ -128,7 +128,12 @@ func (s *space) clean(l storageLimits, ids []string, now time.Time) string {
 	for _, m := range remove {
 		s.eraseFile(m)
 	}
-	s.broadcast(wire(M{"op": "reloadChat", "history": next, "storage": l}))
+	event := wire(M{"op": "reloadChat", "history": next, "storage": l})
+	for _, p := range s.listeners() {
+		if p.parent == nil || p.visibleRoom {
+			p.send(event)
+		}
+	}
 	return "Хранилище обновлено"
 }
 func (h *catalog) expire() {
@@ -136,7 +141,7 @@ func (h *catalog) expire() {
 		h.mu.RLock()
 		for _, s := range h.rooms {
 			s.mu.Lock()
-			for _, p := range s.online {
+			for _, p := range s.listeners() {
 				p.discardExpired(time.Now())
 			}
 			s.clean(s.limits(), nil, time.Now())

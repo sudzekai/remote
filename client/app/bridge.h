@@ -47,6 +47,7 @@ class Bridge : public QObject {
     QTemporaryDir scratch;
     QThreadPool preparation;
     struct Transfer {
+        QString server;
         QString id,key,path,name,kind,state="queued",error,digest;
         bool original=false,down=false;
         qint64 size=0,done=0;
@@ -64,7 +65,7 @@ class Bridge : public QObject {
     qint64 fileLimit=100LL<<20;
     static QString uuid();
     static QString destination();
-    QNetworkRequest request(QString id);
+    QNetworkRequest request(QString id,QString server);
     void changed(Job j={});
     void fail(Job j,QString e);
     void stopJob(Job j,bool discard);
@@ -85,7 +86,7 @@ class Bridge : public QObject {
     Tray &tray;
     QString pendingKey,currentKey,loginAddress,loginTls,loginName;
     QTimer retry,renew;
-    QString roomId,refreshToken;
+    QString roomId,refreshToken,viewId,callId;
     QHash<QString,QByteArray> pendingDevices;
     QByteArray signingSeed();
     bool checkDevices(const QJsonObject &members);
@@ -132,6 +133,10 @@ public:
     Q_INVOKABLE void copyCode(QString code);
     Q_INVOKABLE bool mentionsMe(const QString &text,const QVariantMap &members,const QString &self);
     Q_INVOKABLE bool openChatLink(QString link);
+    Q_INVOKABLE QVariantMap roomPrefs(QString uid) const {return settings.value("spaces/"+uid).toMap();}
+    Q_INVOKABLE void storeRooms(QString uid,QString last,QStringList order) {
+        if(!uid.isEmpty())settings.setValue("spaces/"+uid,QVariantMap{{"last",last},{"order",order}});
+    }
     Q_INVOKABLE QVariantList saved() const;
     Q_INVOKABLE bool stored(QString address,QString tls,QString login,QString room);
     Q_INVOKABLE void forget(QString address,QString tls,QString login,QString room);
@@ -207,6 +212,13 @@ public:
     Q_INVOKABLE bool isKrisp(int index);
     Q_INVOKABLE void deafen(bool muted);
     Q_INVOKABLE bool join(bool on,bool mutedOutput);
+    Q_INVOKABLE bool resumeCall(QString server,bool mutedOutput) {
+        const auto active=viewId;
+        viewId=server;
+        const bool ok=join(true,mutedOutput);
+        viewId=active;
+        return ok;
+    }
     Q_INVOKABLE bool mic(bool on,QString device,bool rn);
     Q_INVOKABLE bool share(int source,int height,int fps,bool sound);
     Q_INVOKABLE void stopShare();

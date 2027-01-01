@@ -32,7 +32,7 @@ Rectangle {
         RowLayout {
             visible:!videoFull;spacing:9;Layout.preferredHeight:39
             LabelText {font.family:bootstrap.name;font.pixelSize:22;color:accent;text:voiceSpace?"\uf413":"\uf249"}
-            LabelText {text:voiceSpace?"Голосовой чат":"Общий чат";font.pixelSize:20;font.bold:true;Layout.fillWidth:true}
+            LabelText {text:voiceSpace?win.voiceTitle(win.voiceId):win.chatTitle(win.activeId);font.pixelSize:20;font.bold:true;Layout.fillWidth:true}
             RemoteButton {visible:voiceSpace;text:"В чат";onClicked:backToChat()}
             RemoteButton {visible:voiceSpace;text:expanded?"Показать панели":"Скрыть панели";onClicked:expanded=!expanded}
             ToolIcon {visible:!voiceSpace;glyph:"\uf52a";active:searching;hint:"Поиск сообщений";onClicked:{searching=!searching;if(searching)searchWords.forceActiveFocus()}}
@@ -190,30 +190,39 @@ Rectangle {
                 readonly property var items:JSON.parse(model.attachmentsJSON||"[]")
                 readonly property var album:items.filter(f=>win.media(f))
                 visible:!win.searching||rules.matches(model.uid,model.author,model.rawText,bySender.text,searchWords.text)
-                height:visible?implicitHeight+15:0
+                readonly property bool compact:model.grouped&&!win.searching
+                height:visible?implicitHeight+(compact?4:15):0
+                ToolTip.visible:rowHover.hovered
+                ToolTip.delay:550
+                ToolTip.text:Qt.formatDateTime(new Date(model.timestamp),"dd.MM.yyyy hh:mm:ss")
                 width:messages.width;spacing:11
                 HoverHandler {id:rowHover}
-                Photo {uid:model.uid;nick:author;Layout.preferredWidth:36;Layout.preferredHeight:36;Layout.alignment:Qt.AlignTop;MemberClick {who:win.profiles[model.uid]||({})}}
+                Item {
+                    Layout.preferredWidth:36;Layout.preferredHeight:messageRow.compact?0:36;Layout.alignment:Qt.AlignTop
+                    Photo {visible:!messageRow.compact;uid:model.uid;nick:author;anchors.fill:parent;MemberClick {who:win.profiles[model.uid]||({})}}
+                }
                 ColumnLayout {
                     Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
                     RowLayout {
-                        Layout.fillWidth:true;spacing:9
+                        Layout.fillWidth:true;spacing:9;z:2
+                        Layout.maximumHeight:messageRow.compact?0:implicitHeight
                         LabelText {
-                            text:author;color:win.jumped===model.mid?accent:nickColor(model.uid);font.weight:Font.DemiBold
+                            visible:!messageRow.compact
+                            text:(model.uid==="admin"?"♛  ":"")+author;color:win.jumped===model.mid?accent:nickColor(model.uid);font.weight:Font.DemiBold
                             Layout.maximumWidth:Math.max(60,messageRow.width-205)
                             MemberClick {who:win.profiles[model.uid]||({})}
                         }
                         LabelText {visible:!!win.jumped&&win.jumped===model.mid;text:"\uf132";font.family:bootstrap.name;color:accent}
-                        LabelText {text:whenText;font.pixelSize:12;color:win.dim}
+                        LabelText {visible:!messageRow.compact;text:whenText;font.pixelSize:12;color:win.dim}
                         Item {Layout.fillWidth:true}
                         ToolIcon {
-                            visible:!!model.mid&&!textLocked
+                            visible:!!model.mid&&!textLocked&&(!messageRow.compact||rowHover.hovered)
                             opacity:rowHover.hovered||hovered||visualFocus?1:0
                             implicitHeight:28;size:16;glyph:"\uf51f";hint:"Ответить"
                             onClicked:{win.replying=model.mid;composer.forceActiveFocus()}
                         }
                         ToolIcon {
-                            id:removeMessage;visible:!!model.mid&&(own||admin)
+                            id:removeMessage;visible:!!model.mid&&(own||admin)&&(!messageRow.compact||rowHover.hovered)
                             opacity:rowHover.hovered||hovered||visualFocus?1:0
                             Behavior on opacity {NumberAnimation {duration:110}}
                             implicitHeight:28;size:15;danger:true

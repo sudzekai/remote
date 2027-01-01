@@ -50,7 +50,7 @@ func (p *peer) handle(b []byte) {
 		p.nickname(q.Name)
 		return
 	case "getBanner":
-		if u, ok := s.db.Users[q.Target]; ok && !u.Banned && valid.MatchString(q.Target) {
+		if u, ok := s.db.Users[q.Target]; ok && !u.Left && !u.Banned && valid.MatchString(q.Target) {
 			p.send(s.imageEvent(q.Target, "userBanner"))
 		}
 		return

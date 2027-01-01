@@ -49,7 +49,8 @@ void Bridge::read() {
         if(op=="demand"){
             video.audience(obj["screen"].toBool());webcam.audience(obj["camera"].toBool());continue;
         }
-        if(op=="people")updateMedia(obj);
+        if(op=="snapshot"){viewId=obj.value("serverId").toString();changed();}
+        if(op=="people"&&obj.value("serverId").toString()==(joined?callId:viewId))updateMedia(obj);
         if(op!="pong")emit eventData(obj.toVariantMap());
     }
 }
@@ -66,7 +67,7 @@ void Bridge::releaseConnection(){
 void Bridge::closeRoom(QString why) {
     releaseConnection();
     posters.clear();cacheScope.clear();pendingKey.clear();resetTransfers();
-    currentKey.clear();roomId.clear();pendingDevices.clear();refreshToken.clear();user.clear();
+    currentKey.clear();roomId.clear();viewId.clear();callId.clear();pendingDevices.clear();refreshToken.clear();user.clear();
     attempts=0;restoring=false;signingOut=false;
     emit offline(why);
 }
@@ -142,5 +143,8 @@ void Bridge::openSocket(QString destination,int port) {
 }
 
 void Bridge::send(QVariantMap data) {
+    const auto op=data.value("op").toString();
+    static const QStringList media={"voice","deaf","mute","camera","share","rtc","boxes","watch","stillDone"};
+    if(!data.contains("serverId"))data.insert("serverId",media.contains(op)?callId:viewId);
     if(socket&&upgraded&&!restoring)socket->write(QJsonDocument::fromVariant(data).toJson(QJsonDocument::Compact)+'\n');
 }

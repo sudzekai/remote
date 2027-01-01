@@ -9,11 +9,12 @@ Rectangle {
     required property string logo
     required property string banner
     property color tint:win.brandColor
-    radius:14;color:Qt.darker(headerCard.tint,1.6);clip:true
+    property color backgroundTint:tint
+    radius:14;color:Qt.darker(headerCard.backgroundTint,1.6);clip:true
     gradient:Gradient {
         orientation:Gradient.Horizontal
-        GradientStop {position:0;color:Qt.darker(headerCard.tint,1.4)}
-        GradientStop {position:1;color:Qt.lighter(headerCard.tint,1.1)}
+        GradientStop {position:0;color:Qt.darker(headerCard.backgroundTint,1.4)}
+        GradientStop {position:1;color:Qt.lighter(headerCard.backgroundTint,1.1)}
     }
     Image {
         anchors.fill:parent;mipmap:true

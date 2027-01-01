@@ -60,7 +60,9 @@ func (h *catalog) webRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		if room, login := h.tokenRoom(t); room != nil {
+		if h.root != nil {
+			p = h.filePeer(t, r.Header.Get("X-Remote-Server"))
+		} else if room, login := h.tokenRoom(t); room != nil {
 			room.mu.Lock()
 			if _, ok := room.access(login, t, !bearer); ok {
 				if live := room.online[login]; live != nil && live.sid == tokenID(t) {
@@ -150,7 +152,10 @@ func (h *catalog) webRoutes(mux *http.ServeMux) {
 					return
 				}
 				q.Login = strings.ToLower(strings.TrimSpace(q.Login))
-				room = h.resolve(strings.TrimSpace(q.Server))
+				room = h.root
+				if room == nil {
+					room = h.resolve(strings.TrimSpace(q.Server))
+				}
 				if room == nil {
 					http.Error(w, "Укажите имя сервера", 404)
 					return

@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
+	"image"
 	"image/jpeg"
 	"log"
 	"math/rand/v2"
@@ -19,11 +19,20 @@ func newAccount(name, hash string) account {
 
 // Called while holding the room lock or before publishing the room.
 func (s *space) updateAccount(id string, u account) error {
-	data, e := json.Marshal(u)
+	if s.unified && s.id != rootID && id == *admin {
+		s.db.Users[id] = u
+		return nil
+	}
+	data, e := s.memberData(u)
 	if e != nil {
 		return e
 	}
-	if _, e = s.sql.Exec("UPDATE remote_members SET profile=? WHERE server_id=? AND login=?", data, s.id, id); e == nil {
+	if s.id == rootID {
+		_, e = s.sql.Exec("UPDATE remote_accounts SET profile=? WHERE login=?", data, id)
+	} else {
+		_, e = s.sql.Exec("UPDATE remote_members SET profile=? WHERE server_id=? AND login=?", data, s.id, id)
+	}
+	if e == nil {
 		s.db.Users[id] = u
 	}
 	return e
@@ -50,7 +59,7 @@ func (p *peer) setColor(n int) {
 	p.presence()
 }
 func (s *space) brandEvent() []byte {
-	return wire(M{"op": "appearance", "icon": s.brand.Icon, "banner": s.brand.Banner})
+	return wire(M{"op": "appearance", "color": s.db.Policy.Color, "bannerColor": s.db.Policy.BannerColor, "icon": s.brand.Icon, "banner": s.brand.Banner})
 }
 func (s *space) appearance(target, encoded string) string {
 	width, height, limit := 512, 512, 192<<10
@@ -91,6 +100,35 @@ func (s *space) appearance(target, encoded string) string {
 		return failure
 	}
 	s.brand = b
+	if target == "icon" && s.unified {
+		s.iconPreview = thumbnail(b.Icon)
+		s.broadcast(wire(M{"op": "roomIcon", "icon": s.iconPreview}))
+	}
 	s.broadcast(s.brandEvent())
 	return "Оформление обновлено"
+}
+func thumbnail(encoded string) string {
+	if encoded == "" {
+		return ""
+	}
+	raw, e := base64.StdEncoding.DecodeString(encoded)
+	if e != nil {
+		return ""
+	}
+	src, e := jpeg.Decode(bytes.NewReader(raw))
+	if e != nil {
+		return ""
+	}
+	b := src.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 40; x++ {
+			dst.Set(x, y, src.At(b.Min.X+x*b.Dx()/40, b.Min.Y+y*b.Dy()/40))
+		}
+	}
+	var out bytes.Buffer
+	if jpeg.Encode(&out, dst, nil) != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(out.Bytes())
 }

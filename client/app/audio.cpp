@@ -144,7 +144,8 @@ bool Bridge::join(bool on,bool mutedOutput) {
     if(on&&seed.size()!=32){emit note("Не удалось защитить ключ звонков в Windows");return false;}
     if(on)audio.deafen(mutedOutput);
     if(on&&!audio.join()){emit note("Не удалось открыть устройство вывода звука");return false;}
-    if(on&&!rtc.start(roomId,user,seed,QByteArray::fromHex(accessToken.section('~',2,2).toLatin1()),mutedOutput)){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
+    if(on)callId=viewId.isEmpty()?roomId:viewId;
+    if(on&&!rtc.start(callId,user,seed,QByteArray::fromHex(accessToken.section('~',2,2).toLatin1()),mutedOutput)){audio.leave();emit note("Не найден RemoteMedia.exe");return false;}
     seed.fill(0);
     if(!on){pendingDevices.clear();cancelPreviews();rtc.stop();keepAwake(false);stopShare();stopCamera();remoteVideo.clear();audio.leave();}
     Crashes::event(on?Crashes::Joined:Crashes::Left);

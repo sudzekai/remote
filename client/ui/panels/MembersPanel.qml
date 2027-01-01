@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import "../controls"
 
 Rectangle {
+    readonly property var visiblePeople:win.people.filter(p=>!p.creator)
     visible:!expanded;Layout.preferredWidth:Math.min(282,win.width*.238);Layout.fillHeight:true;color:surface;radius:16
     Snowfall {}
     ColumnLayout {
@@ -12,13 +13,13 @@ Rectangle {
             Layout.preferredHeight:39;Layout.fillWidth:true;spacing:9
             LabelText {font.family:bootstrap.name;font.pixelSize:21;text:"\uf4cf";color:accent}
             LabelText {text:"Участники";font.bold:true;font.pixelSize:20;Layout.fillWidth:true}
-            LabelText {text:String(people.length+offlineNames.length);color:win.dim}
+            LabelText {text:String(visiblePeople.length+offlineNames.length);color:win.dim}
         }
         Rectangle {height:1;Layout.fillWidth:true;color:line}
         ListView {
             id:roster;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:9
             ScrollBar.vertical:ScrollBar {}
-            model:[{section:"ОНЛАЙН",count:people.length}].concat(people,
+            model:[{section:"ОНЛАЙН",count:visiblePeople.length}].concat(visiblePeople,
                 [{section:"НЕ В СЕТИ",count:offlineNames.length}],
                 offlineNames)
             delegate:Item {

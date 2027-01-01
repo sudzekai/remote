@@ -13,12 +13,15 @@ static bool reconnectTest(Bridge &bridge,int port){
     config.addCaCertificate(QSslCertificate(file.readAll(),QSsl::Der));
     QSslConfiguration::setDefaultConfiguration(config);
     const auto address="127.0.0.1:"+QString::number(port);
-    QString room;
+    QString room,other;int views=0;bool received=false;
     int welcomes=0,retries=0;
     bool restored=false,offline=false;
     QObject scope;
     QObject::connect(&bridge,&Bridge::eventData,&scope,[&](QVariantMap data){
+        if(data["op"]=="snapshot")++views;
+        if(data["op"]=="chat"&&data["serverId"]=="legacy")received=true;
         if(data["op"]!="welcome")return;
+        bridge.send({{"op","view"},{"serverId","legacy"}});
         room=data["serverId"].toString();
         restored=data["restored"].toBool();
         if(data["remembered"].toBool()&&!data.contains("tokens"))++welcomes;
@@ -28,17 +31,17 @@ static bool reconnectTest(Bridge &bridge,int port){
     auto wait=[](auto ready){
         QElapsedTimer timer;timer.start();
         while(!ready()&&timer.elapsed()<7000)QCoreApplication::processEvents(QEventLoop::AllEvents,20);
-        return ready();
+        if(!ready())fprintf(stderr,"timeout waiting for event\n");return ready();
     };
     bridge.login(address,{},{{"op","login"},{"login","user"},{"password","previous"}},true);
-    if(!wait([&]{return welcomes==1;}))return false;
+    if(!wait([&]{return welcomes==1&&views==1;}))return false;
     auto socket=bridge.findChild<QSslSocket*>();
     if(!socket)return false;
     socket->abort();
-    if(!wait([&]{return welcomes==2;})||!restored||retries!=1)return false;
+    if(!wait([&]{return welcomes==2&&views==2;})||!restored||retries!=1)return false;
     bridge.closeRoom({});
     bridge.login(address,{},{{"op","login"},{"login","user"},{"serverId",room}},true);
-    if(!wait([&]{return welcomes==3;}))return false;
+    if(!wait([&]{return welcomes==3&&views==3;}))return false;
     QTemporaryDir second;
     if(!second.isValid())return false;
     Tray tray2;
@@ -46,16 +49,28 @@ static bool reconnectTest(Bridge &bridge,int port){
     bool logged=false;
     int a=0,b=0;
     QObject::connect(&peer,&Bridge::eventData,&scope,[&](QVariantMap data){
-        if(data["op"]=="welcome")logged=true;
+        if(data["op"]=="welcome"){
+            for(auto entry:data["rooms"].toList())if(entry.toMap()["id"]!="legacy")other=entry.toMap()["id"].toString();
+            peer.send({{"op","view"},{"serverId","legacy"}});
+        }
+        if(data["op"]=="snapshot")logged=true;
     });
     QObject::connect(&bridge,&Bridge::callSecurity,&scope,[&](QString status){if(status=="ready")++a;});
     QObject::connect(&peer,&Bridge::callSecurity,&scope,[&](QString status){if(status=="ready")++b;});
-    peer.login(address,{},{{"op","login"},{"login","remote_owner"},{"password","previous"}},false);
-    if(!wait([&]{return logged;})){qWarning()<<"peer login";return false;}
+    peer.login(address,{},{{"op","login"},{"login","admin"},{"password","previous"}},false);
+    if(!wait([&]{return logged&&views==3&&!other.isEmpty();})){qWarning()<<"peer login";return false;}
     if(!bridge.join(true,true)||!wait([&]{return a==1;})){qWarning()<<"first voice";return false;}
     if(!peer.join(true,true)||!wait([&]{return a==2&&b==1;})){qWarning()<<"second voice"<<a<<b;return false;}
+    logged=false;
+    peer.send({{"op","view"},{"serverId",other}});
+    if(!wait([&]{return logged;}))return false;
+    peer.send({{"op","chat"},{"serverId","legacy"},{"text","background"}});
+    if(!wait([&]{return received;})||a!=2||b!=1)return false;
     peer.join(false,false);
     if(!wait([&]{return a==3;})){qWarning()<<"leave";return false;}
+    logged=false;
+    peer.send({{"op","view"},{"serverId","legacy"}});
+    if(!wait([&]{return logged;}))return false;
     if(!peer.join(true,true)||!wait([&]{return a==4&&b==2;})){qWarning()<<"rejoin";return false;}
     peer.join(false,false);
     bridge.join(false,false);
@@ -100,7 +115,7 @@ int main(int argc, char **argv) {
     QQmlApplicationEngine engine;
     bool failed = false;
     QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
-        if (!errors.empty()) failed = true;
+        if (!errors.empty()) {failed = true;for(const auto &error:errors)fprintf(stderr,"%s\n",qPrintable(error.toString()));}
     });
     auto window = loadWindow(engine,bridge,rules,updates,control);
     if (!window) return 1;
@@ -108,7 +123,7 @@ int main(int argc, char **argv) {
         qInfo() << script;
         QQmlExpression expr(qmlContext(window),window,script);
         if (!expr.evaluate().toBool() || expr.hasError()) {
-            qCritical() << script << expr.error();
+            fprintf(stderr,"%s: %s\n",qPrintable(script),qPrintable(expr.error().toString()));qCritical() << script << expr.error();
             failed = true;
         }
         QEventLoop loop;
@@ -137,6 +152,10 @@ int main(int argc, char **argv) {
     check("adminPanel.close(); connected=true; me='alice'; stage.visible");
     check("people=[{id:'alice',name:'Alice',voice:true},{id:'bob',name:'Bob',voice:false}]; voicePeople.length===1");
     check("admin=true; soundDialog.open(); soundDialog.visible");
+    check("historyModel.clear(); addMessage({id:'alice',name:'A',text:'a',time:10000000});addMessage({id:'alice',name:'A',text:'b',time:10300000});historyModel.get(1).grouped");
+    check("addMessage({id:'alice',name:'A',text:'c',time:10600001}); !historyModel.get(2).grouped");
+    check("removeHistoryRow(0);!historyModel.get(0).grouped");
+    check("historyModel.clear();true");
     int tabIndex=0;
     for(const auto &tab:QStringList{"Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Модерация"}){
         check("soundDialog.tab='"+tab+"'; soundDialog.visible");
@@ -204,6 +223,16 @@ int main(int argc, char **argv) {
         check("viewer.close(); hub.join(false,false); joined=false; hub.closeRoom(''); !feeds.length && !shots.Vbob && !viewer.contentItem.item && !historyModel.count");
         if(round%10==0)engine.collectGarbage();
     }
+    check("connected=true; me='alice'; refreshRooms({op:'welcome',uid:'test',profile:{name:'Alice'},rooms:[{id:'one',name:'First',unread:0},{id:'two',name:'Second',unread:2}]});pendingView==='one'");
+    check("applyRoom({serverId:'one',name:'First',admin:true,history:[]});composer.text='draft';activeId==='one'");
+    check("applyRoom({serverId:'two',name:'Second',history:[]});composer.text===''");
+    check("applyRoom({serverId:'one',name:'First',admin:true,history:[]});composer.text==='draft'");
+    check("stage.width>300 && stage.visible");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("spaces.png");
+    check("openProfile('');mini.visible");
+    check("mini.close();soundDialog.serverSettings();soundDialog.serverMode");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("style3.png");
+    check("soundDialog.close();hub.closeRoom('');!connected");
     check("removeServer(0); servers.length===0 && hub.saved().length===0");
     return failed ? 1 : 0;
 }

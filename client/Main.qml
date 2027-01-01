@@ -28,9 +28,6 @@ ApplicationWindow {
     readonly property alias device: soundDialog.device
     readonly property alias outputPicker: soundDialog.outputPicker
     readonly property alias master: soundDialog.master
-    readonly property alias staffLogin: soundDialog.staffLogin
-    readonly property alias staffName: soundDialog.staffName
-    readonly property alias staffPassword: soundDialog.staffPassword
     visible: true
     width: 1300; height: 810
     minimumWidth: 1050; minimumHeight: 680
@@ -59,7 +56,148 @@ ApplicationWindow {
     property bool deaf:false
     property bool micMuted:!!hub.sound("micMuted",0)
     property string callSecurity:"waiting"
+    property var rooms:[]
+    property var catalogue:[]
+    property var accountProfile:({})
+    property string activeId:""
+    property string voiceId:""
+    property var callPeople:[]
+    property var roomIcons:({})
+    property var callLimits:({})
+    property var workspace:({})
+    property string pendingView:""
+    property string targetMessage:""
+    property bool jumpCall:false
+    property string accountUid:""
+    function chatTitle(id){return rooms.find(r=>r.id===id)?.chatName||"Общий чат"}
+    function voiceTitle(id){return rooms.find(r=>r.id===id)?.voiceName||"Голосовой чат"}
+    function roomTitle(id){return rooms.find(r=>r.id===id)?.name||serverName}
+    function viewRoom(id,mid=""){
+        if(!id||sending||pendingView)return
+        if(id===activeId&&!resumeState){
+            if(mid){backToChat();jumpTo(mid)}
+            return
+        }
+        pendingView=id;targetMessage=mid
+        hub.send({op:"view",serverId:id})
+    }
+    function showCall(){
+        if(activeId===voiceId)openVoice()
+        else {jumpCall=true;viewRoom(voiceId)}
+    }
+    function refreshRooms(m){
+        const pref=hub.roomPrefs(m.uid)
+        const order=pref.order||[]
+        rooms=(m.rooms||[]).slice().sort((a,b)=>(order.indexOf(a.id)<0?99999:order.indexOf(a.id))-(order.indexOf(b.id)<0?99999:order.indexOf(b.id)))
+        catalogue=m.public||[]
+        accountProfile=m.profile||{}
+        accountUid=m.uid
+        if(!rooms.length){
+            if(joined)toggleJoin()
+            activeId="";pendingView="";historyModel.clear();people=[];admin=false
+            if(resumeState){resumeState=null;reconnectDialog.close()}
+        }else if(!rooms.some(r=>r.id===activeId)||m.op==="welcome"){
+            pendingView=""
+            viewRoom(rooms.find(r=>r.id===pref.last)?.id||rooms[0].id)
+        }
+    }
+    function applyRoom(m){
+        if(activeId&&activeId!==m.serverId){
+            workspace[activeId]={text:composer.text,reply:replying,y:messages.contentY-messages.originY,end:messages.atYEnd}
+            composer.stopTyping()
+            backToChat()
+        }
+        activeId=m.serverId;pendingView="";avatars=avatars[me]?{[me]:avatars[me]}:{}
+        hub.storeRooms(accountUid,activeId,rooms.map(r=>r.id))
+        mini.close();memberMenu.close();limitDialog.close();deleteDialog.close();soundDialog.close()
+        issuedCode="";serverName=m.name;admin=!!m.admin;people=[];offlineNames=[];typists=[];bans=[];limits={}
+        roomIcon="";roomBanner="";searching=false;searchWords.clear();bySender.clear()
+        if(!resumeState){
+            composer.text=workspace[activeId]?.text||""
+            replying=workspace[activeId]?.reply||""
+        }
+        storageConfig(m)
+        hub.send({op:"read"})
+        Qt.callLater(()=>{
+            if(targetMessage){jumpTo(targetMessage);targetMessage=""}
+            else if(workspace[activeId]&&!workspace[activeId].end){
+                followEnd.stop();messages.forceLayout()
+                messages.contentY=messages.originY+workspace[activeId].y
+            }
+            if(jumpCall){jumpCall=false;openVoice()}
+        })
+    }
+    function alertMessage(m){
+        if(m.id===me)return
+        const tag=hub.mentionsMe(m.text||"",chatMembers,me)
+        const room=rooms.find(r=>r.id===m.serverId)
+        if(room&&room.mutedUntil>Date.now())return
+        const setting=room?.channelAlerts||room?.alerts||0
+        const visual=setting?setting-1:alerts
+        const sound=setting?setting-1:audioAlerts
+        if(visual===2||(visual===1&&tag))toast.present(m,tag)
+        if(sound===2||(sound===1&&tag))hub.messageSound(tag)
+    }
+    function routeEvent(m){
+        if(m.op==="directory"){refreshRooms(m);return true}
+        if(m.op==="snapshot"){applyRoom(m);return true}
+        if(!m.serverId||m.serverId==="root")return false
+        if(m.op==="roomIcon"){
+            const icons=Object.assign({},roomIcons)
+            icons[m.serverId]=m.icon?hub.roundAvatar(m.icon):""
+            roomIcons=icons
+            return true
+        }
+        if(m.op==="counters"){rooms=rooms.map(r=>r.id===m.room.id?m.room:r);return true}
+        if(m.op==="revoked"){
+            if(m.serverId===voiceId&&joined)toggleJoin()
+            delete workspace[m.serverId]
+            if(activeId===m.serverId){composer.clear();activeId="";historyModel.clear();hub.batchResult(true);mini.close();soundDialog.close();viewer.close();memberMenu.close();avatars={};people=[];offlineNames=[];limits={};bans=[];roomIcon="";roomBanner=""}
+            if(pendingView===m.serverId)pendingView=""
+            return true
+        }
+        if(m.op==="status"){
+            if(roomTitle(m.serverId)!==m.name||chatTitle(m.serverId)!==(m.chatName||"Общий чат")||voiceTitle(m.serverId)!==(m.voiceName||"Голосовой чат"))rooms=rooms.map(r=>r.id===m.serverId?Object.assign({},r,{name:m.name,chatName:m.chatName,voiceName:m.voiceName}):r)
+            return true
+        }
+        if(m.op==="people"){
+            if(voiceId===m.serverId){callPeople=m.list;syncFeeds()}
+            if(roomTitle(m.serverId)!==m.name||chatTitle(m.serverId)!==(m.chatName||"Общий чат")||voiceTitle(m.serverId)!==(m.voiceName||"Голосовой чат"))rooms=rooms.map(r=>r.id===m.serverId?Object.assign({},r,{name:m.name,chatName:m.chatName,voiceName:m.voiceName}):r)
+        }
+        if(m.op==="chat"){
+            alertMessage(m)
+            if(m.serverId===activeId&&win.active&&!voiceSpace)hub.send({op:"read"})
+            else if(m.id!==me)rooms=rooms.map(r=>r.id===m.serverId?Object.assign({},r,{unread:r.unread+1,mentions:r.mentions+(hub.mentionsMe(m.text||"",chatMembers,me)?1:0)}):r)
+        }
+        if(m.serverId===voiceId&&["idle","voiceDenied"].includes(m.op))return false
+        if(m.serverId===voiceId&&m.op==="limits"){
+            callLimits=m.items[me]||{}
+            if(joined&&callLimits.voice)toggleJoin()
+        }
+        return activeId!==m.serverId
+    }
+    onActiveChanged:if(active&&connected&&activeId&&!voiceSpace)hub.send({op:"read"})
+    Dialog {
+        id:moveCall;modal:true;anchors.centerIn:Overlay.overlay;title:"Перейти в другой голосовой канал?"
+        standardButtons:Dialog.Yes|Dialog.No
+        onAccepted:{toggleJoin();openVoice()}
+    }
+    Dialog {
+        id:joinPanel;modal:true;anchors.centerIn:Overlay.overlay;width:400;title:"Присоединиться к серверу"
+        background:Rectangle {color:surface;radius:16;border.color:line}
+        ColumnLayout {
+            width:parent.width
+            Field {id:joinCode;placeholderText:"Код приглашения";Layout.fillWidth:true}
+            RemoteButton {text:"Вступить";enabled:!!joinCode.text;onClicked:{hub.send({op:"join",code:joinCode.text});joinCode.clear();joinPanel.close()}}
+            LabelText {text:"Открытые серверы";font.bold:true}
+            ListView {
+                Layout.fillWidth:true;Layout.preferredHeight:Math.min(count*48,300);model:catalogue;clip:true
+                delegate:RemoteButton {text:modelData.name;width:ListView.view.width;onClicked:{hub.send({op:"join",serverId:modelData.id});joinPanel.close()}}
+            }
+        }
+    }
     function toggleJoin(){
+        if(!joined){voiceId=activeId;callPeople=people;callLimits=limits[me]||{}}
         notice=""
         if(joined){setVideoFull(false);micOn=false;presenting=false}
         const mutedOutput=!joined&&!!hub.sound("headphonesMuted",0)
@@ -101,7 +239,7 @@ ApplicationWindow {
     property var sentCounts:({})
     readonly property int callDuration:Math.floor((callStats.callMs||0)/1000)+liveSeconds
     function openProfile(id){
-        if(id&&!profiles[id])return
+        if(id&&id!==me&&!profiles[id])return
         mini.uid=id
         mini.cover=""
         if(id)hub.send({op:"getBanner",target:id})
@@ -122,6 +260,7 @@ ApplicationWindow {
     property var showCamera:({})
     readonly property string firstScreen:feeds.find(k=>k[0]==="V")||""
     function openVoice(){
+        if(joined&&activeId!==voiceId){moveCall.open();return}
         if(!joined)toggleJoin()
         if(joined){voiceSpace=true;composer.focus=false}
     }
@@ -145,6 +284,7 @@ ApplicationWindow {
         }
     }
     onVoiceSpaceChanged:{
+        if(!voiceSpace&&win.active&&connected&&activeId)hub.send({op:"read"})
         if(voiceSpace)for(const k of feeds)if(k[0]==="V")still(k)
         watchDelay.restart()
     }
@@ -156,11 +296,11 @@ ApplicationWindow {
     function syncFeeds(){
         const keys=[]
         if(joined){
-            for(const p of people)if(p.screen)keys.push("V"+p.id)
-            for(const p of people)if(p.camera)keys.push("C"+p.id)
+            for(const p of voicePeople)if(p.screen)keys.push("V"+p.id)
+            for(const p of voicePeople)if(p.camera)keys.push("C"+p.id)
         }
         if(!keys.includes(focusFeed)){setVideoFull(false);focusFeed=""}
-        if(!people.some(p=>p.voice&&p.id===focused))focused=""
+        if(!voicePeople.some(p=>p.voice&&p.id===focused))focused=""
         if(keys.join("|")!==feeds.join("|")){
             let remaining={}
             for(const k of keys)if(k[0]==="V"){
@@ -171,7 +311,7 @@ ApplicationWindow {
         }
     }
     onJoinedChanged:{if(!joined){callSecurity="waiting";speakers=[];backToChat()}syncFeeds()}
-    onPeopleChanged:syncFeeds()
+    onVoicePeopleChanged:syncFeeds()
     function enlarge(key){
         if(videoFull){setVideoFull(false);return}
         focusFeed=key;setVideoFull(true)
@@ -186,8 +326,8 @@ ApplicationWindow {
         if(!previous)return
         resumeState=null
         reconnectDialog.close()
-        if(!previous.joined||voiceLocked)return
-        joined=hub.join(true,previous.deaf)
+        if(!previous.joined||callLimits.voice||!rooms.some(r=>r.id===voiceId))return
+        joined=hub.resumeCall(voiceId,previous.deaf)
         if(!joined)return
         deaf=previous.deaf
         if(!deaf)updateMic(previous.mic)
@@ -272,8 +412,8 @@ ApplicationWindow {
     }
     readonly property bool textLocked:!!restriction(me,"text")
     readonly property bool voiceLocked:!!restriction(me,"voice")
-    readonly property bool screenLocked:!!restriction(me,"screen")
-    readonly property bool cameraLocked:!!restriction(me,"camera")
+    readonly property bool screenLocked:joined?!!callLimits.screen:!!restriction(me,"screen")
+    readonly property bool cameraLocked:joined?!!callLimits.camera:!!restriction(me,"camera")
     property bool expanded: false
     property bool videoFull: false
     property bool wasMaximized: false
@@ -296,7 +436,7 @@ ApplicationWindow {
     }
     Shortcut { sequence:"Escape";enabled:win.videoFull;onActivated:win.setVideoFull(false) }
     property var offlineNames: []
-    readonly property var voicePeople: people.filter(p=>p.voice)
+    readonly property var voicePeople: (joined&&voiceId!==activeId?callPeople:people).filter(p=>p.voice)
     property string error: ""
     property string serverName: ""
     property string me: ""
@@ -305,6 +445,8 @@ ApplicationWindow {
     property string profileInfo:""
     property string roomIcon:""
     property string roomBanner:""
+    property int roomColor:0
+    property int bannerColor:0
     readonly property var profilePalette:dark
         ? ["#b69aff","#91b7ff","#61d8e7","#5bdfb8","#a0d96b","#f3d16f","#ffab75","#ff8998","#f59dda","#c2cbe1"]
         : ["#6442bf","#305eb1","#087385","#087455","#497522","#936900","#a94c16","#bc3347","#a43683","#51627e"]
@@ -419,7 +561,7 @@ ApplicationWindow {
         if(busy)return
         if(!address.text.trim()){error="Укажите адрес API";return}
         if(!lookup&&(!login.text.trim()||(!password.text&&!savedLogin))){error="Введите логин и пароль";return}
-        const request={server:roomField.text.trim(),serverId:matchingEntry()?.sid||"",op:lookup?"lookup":registerMode?"register":"login"}
+        const request={serverId:"root",op:lookup?"lookup":registerMode?"register":"login"}
         if(!lookup)Object.assign(request,{login:login.text.trim(),password:password.text,name:displayName.text,code:registerMode?inviteInput.text.trim():""})
         hub.login(address.text,tls.text,request,!lookup&&remember.checked)
         busy=!error
@@ -505,18 +647,25 @@ ApplicationWindow {
     }
     onSearchingChanged:if(searching)followEnd.stop()
     MessageToast { id: toast }
+    function removeHistoryRow(i) {
+        historyModel.remove(i)
+        if(i<historyModel.count) regroup(i)
+    }
+    function regroup(i) {
+        const row=historyModel.get(i), prev=i?historyModel.get(i-1):null
+        const elapsed=prev?row.timestamp-prev.timestamp:-1
+        const grouped=!!prev && prev.uid===row.uid && elapsed>=0 && elapsed<=300000 &&
+            new Date(row.timestamp).toDateString()===new Date(prev.timestamp).toDateString()
+        historyModel.setProperty(i,"grouped",grouped)
+    }
     function addMessage(m,live=false) {
         const mine=m.id===me
         const follow=!live||mine||messages.atYEnd||followEnd.running
         if(live&&mine)searching=false
-        if(live&&!mine){
-            const tag=hub.mentionsMe(m.text||"",chatMembers,me)
-            if(alerts===2||(alerts===1&&tag))toast.present(m,tag)
-            if(audioAlerts===2||(audioAlerts===1&&tag))hub.messageSound(tag)
-        }
         const files=hub.messageFiles(m)
-        historyModel.append({attachmentsJSON:JSON.stringify(files),rawText:(m.text||"")+" "+files.map(f=>f.filename).join(" "),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
-        if(historyModel.count>depth)historyModel.remove(0)
+        historyModel.append({timestamp:Number(m.time),grouped:false,attachmentsJSON:JSON.stringify(files),rawText:(m.text||"")+" "+files.map(f=>f.filename).join(" "),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
+        regroup(historyModel.count-1)
+        if(historyModel.count>depth)removeHistoryRow(0)
         if(follow)scrollDown()
     }
     Connections {
@@ -561,15 +710,16 @@ ApplicationWindow {
         }
         function onOffline(why){
             reconnectDialog.close();sessionsDialog.close();sessionRows=[];resumeState=null;accountRevision++
-            toast.hide();replying="";jumped="";followEnd.stop()
+            rooms=[];catalogue=[];activeId="";voiceId="";pendingView="";workspace={};roomIcons={};accountUid="";accountProfile={};callPeople=[];toast.hide();replying="";jumped="";followEnd.stop()
             typists=[];composer.stopTyping();joined=false;deaf=false;micOn=false;presenting=false;notice="";shareDialog.close();camDialog.close();cameraOn=false
             win.setVideoFull(false)
             mini.close();mini.cover="";callStats={};sentCounts={};liveSeconds=0;busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
-            limits={};issuedCode="";moderationInfo="";staffPassword.clear();staffLogin.clear();staffName.clear()
+            limits={};issuedCode="";moderationInfo=""
             limitDialog.close();deleteDialog.close();registration="open"
             mediaMenu.close();transfers={};sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
         }
         function onEventData(m) {
+            if(routeEvent(m))return
             switch(m.op){
             case "batch":
                 sending=false;hub.batchResult(m.ok)
@@ -579,9 +729,9 @@ ApplicationWindow {
             case "limits":
                 clockOffset=m.now-Date.now();serverClock=m.now;limits=m.items
                 if(resumeState)restoreVoice()
-                if(voiceLocked&&joined)toggleJoin()
-                if(screenLocked){shareDialog.close();if(presenting)hub.stopShare()}
-                if(cameraLocked){camDialog.close();if(cameraOn)hub.stopCamera()}
+                if(activeId===voiceId&&voiceLocked&&joined)toggleJoin()
+                if(activeId===voiceId&&screenLocked){shareDialog.close();if(presenting)hub.stopShare()}
+                if(activeId===voiceId&&cameraLocked){camDialog.close();if(cameraOn)hub.stopCamera()}
                 if(textLocked){composer.stopTyping();hub.batchResult(true)}
                 break
             case "invite":
@@ -592,7 +742,7 @@ ApplicationWindow {
             case "userDeleted":{
                 if(mini.uid===m.id)mini.close()
                 if(toast.sender===m.id)toast.hide()
-                for(let j=historyModel.count-1;j>=0;--j)if(historyModel.get(j).uid===m.id)historyModel.remove(j)
+                for(let j=historyModel.count-1;j>=0;--j)if(historyModel.get(j).uid===m.id)removeHistoryRow(j)
                 const nextAvatars=Object.assign({},avatars);delete nextAvatars[m.id];avatars=nextAvatars
                 if(memberMenu.targetId===m.id)memberMenu.close()
                 if(limitDialog.uid===m.id)limitDialog.close()
@@ -602,16 +752,11 @@ ApplicationWindow {
                 viewer.close()
                 if(replying===m.mid)replying=""
                 if(toast.mid===m.mid)toast.hide()
-                for(let k=historyModel.count-1;k>=0;--k)if(historyModel.get(k).mid===m.mid){historyModel.remove(k);break}
+                for(let k=historyModel.count-1;k>=0;--k)if(historyModel.get(k).mid===m.mid){removeHistoryRow(k);break}
                 break
             case "appearance":
                 roomIcon=m.icon?hub.roundAvatar(m.icon):""
-                if(connected&&servers[selected]&&(servers[selected].icon||"")!==(m.icon||"")){
-                    const entries=servers.slice()
-                    entries[selected]=Object.assign({},entries[selected],{icon:m.icon||""})
-                    saveList(entries)
-                }
-                roomBanner=m.banner||""
+                roomBanner=m.banner||"";roomColor=m.color||0;bannerColor=m.bannerColor||0
                 break
             case "avatar":{
                 const copy=Object.assign({},avatars)
@@ -621,7 +766,6 @@ ApplicationWindow {
             case "profileResult":
                 profileInfo=m.text;notice=m.text
                 if(["invite","createAccount","deleteAccount","limit"].includes(m.action))moderationInfo=m.text
-                if(m.action==="createAccount"&&m.ok){staffLogin.clear();staffName.clear();staffPassword.clear()}
                 if(m.action==="deleteSelf"&&!m.ok)deleteDialog.problem=m.text
                 break
             case "serverInfo":persist(m);busy=false;error="Сервер сохранён";break
@@ -629,12 +773,13 @@ ApplicationWindow {
             case "welcome":
                 if(m.restored){avatars={};bans=[];people=[];offlineNames=[];limits={};roomBanner="";roomIcon=""}
                 persist(m)
-                busy=false;connected=true;admin=m.admin;creator=!!m.creator;me=m.id;serverName=m.name
+                busy=false;connected=true;admin=!!m.admin;creator=!!m.creator;me=m.id;serverName=m.name
                 callStats={};sentCounts={};liveSeconds=0;roomMessages=0
                 acceptLogin(m.id,!!m.remembered)
                 password.clear();inviteInput.clear();registerMode=false
                 Qt.callLater(()=>composer.forceActiveFocus())
-                storageConfig(m)
+                if(m.rooms)refreshRooms(m)
+                else storageConfig(m)
                 break
             case "userBanner":
                 if(m.id===mini.uid)mini.cover=m.data||""
@@ -646,18 +791,12 @@ ApplicationWindow {
                 typists=typists.filter(t=>people.some(p=>p.id===t.id))
                 offlineNames=m.offlineMembers||[]
                 const self=people.find(p=>p.id===me)
-                admin=!!self?.admin;creator=!!self?.creator
+                admin=creator||!!self?.admin
                 if(!admin){if(soundDialog.tab==="Модерация")soundDialog.tab="Звук";memberMenu.close();bans=[]}
                 serverName=m.name
                 registration=m.mode
-                if(!admin||registration!=="invite")issuedCode=""
-                if(!admin||registration!=="closed")staffPassword.clear()
+                if(!admin)issuedCode=""
                 if(!admin)limitDialog.close()
-                if(connected&&servers[selected]?.sid&&servers[selected].name!==m.name){
-                    const a=servers.slice()
-                    a[selected]=Object.assign({},a[selected],{name:m.name,room:m.name})
-                    roomField.text=m.name;saveList(a)
-                }
                 break
             case "bans": bans=m.list;break
             case "typing":typingStatus(m.id,m.value);break
@@ -676,7 +815,8 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: {
-        servers=hub.saved()
+        const saved=hub.saved()
+        servers=saved.filter((s,i)=>saved.findIndex(t=>t.addr===s.addr&&t.tls===s.tls)===i).map(s=>s.sid==="root"?s:Object.assign({},s,{sid:"root",room:"Remote",name:s.addr,icon:"",autoLogin:false}))
         const last=servers.findIndex(s=>s.last)
         choose(last>=0?last:servers.length?0:-1)
         if(last>=0&&servers[last].autoLogin&&savedLogin)Qt.callLater(()=>{if(selected===last&&savedLogin)enter()})
@@ -684,9 +824,50 @@ ApplicationWindow {
     LoginPage { id: loginPage }
     RowLayout {
         anchors.fill:parent;anchors.margins:expanded?0:14;spacing:12;visible:connected
-        VoicePanel { id: voicePanel }
-        RoomPage { id: stage }
-        MembersPanel { id: membersPanel }
+        ColumnLayout {
+            visible:!expanded&&!!accountUid;Layout.preferredWidth:142;Layout.maximumWidth:142;Layout.fillWidth:false;Layout.fillHeight:true
+            LabelText {text:"Серверы";font.bold:true}
+            ListView {
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:rooms;spacing:6
+                delegate:Rectangle {
+                    width:ListView.view.width;height:68;radius:12;color:modelData.id===activeId?tint:surface
+                    border.color:modelData.id===activeId?accent:line
+                    Column {
+                        anchors.left:parent.left;anchors.leftMargin:9;anchors.verticalCenter:parent.verticalCenter;spacing:5
+                        Row {
+                            spacing:5
+                            Image {width:20;height:20;source:roomIcons[modelData.id]?hub.imageUrl(roomIcons[modelData.id]):"qrc:/remote.png";mipmap:true}
+                            LabelText {text:modelData.name;width:82;font.bold:true}
+                        }
+                        LabelText {color:modelData.mentions?negative:win.dim;text:(modelData.unread||"—")+(modelData.mentions?"  @ "+modelData.mentions:"")}
+                    }
+                    MouseArea {anchors.fill:parent;onClicked:viewRoom(modelData.id)}
+                    ToolIcon {visible:index>0;anchors.right:parent.right;anchors.bottom:parent.bottom;implicitWidth:26;implicitHeight:26;glyph:"\uf148";hint:"Выше";onClicked:{
+                        const updated=rooms.slice();updated.splice(index-1,0,updated.splice(index,1)[0])
+                        rooms=updated;hub.storeRooms(accountUid,activeId,rooms.map(r=>r.id))
+                    }}
+                }
+            }
+            RemoteButton {text:"Вступить";Layout.fillWidth:true;onClicked:joinPanel.open()}
+            RemoteButton {text:"Покинуть";visible:!!activeId&&!creator;Layout.fillWidth:true;onClicked:leavePanel.open()}
+            RemoteButton {text:"Настройки";Layout.fillWidth:true;onClicked:soundDialog.open()}
+            RemoteButton {text:"Выйти";Layout.fillWidth:true;onClicked:hub.logout()}
+        }
+        ColumnLayout {
+            visible:!!accountUid&&!activeId;Layout.fillWidth:true;Layout.fillHeight:true
+            Item {Layout.fillHeight:true}
+            LabelText {text:pendingView?"Открываем сервер…":"Вы пока не состоите ни на одном сервере";font.pixelSize:21;Layout.alignment:Qt.AlignHCenter}
+            RemoteButton {visible:!pendingView;text:"Найти сервер";Layout.alignment:Qt.AlignHCenter;onClicked:joinPanel.open()}
+            Item {Layout.fillHeight:true}
+        }
+        VoicePanel { id: voicePanel;visible:!expanded&&(!accountUid||!!activeId) }
+        RoomPage { id: stage;Layout.minimumWidth:280;Layout.preferredWidth:600;visible:!accountUid||!!activeId }
+        MembersPanel { id: membersPanel;visible:!expanded&&(!accountUid||!!activeId) }
+    }
+    Dialog {
+        id:leavePanel;modal:true;anchors.centerIn:Overlay.overlay;title:"Покинуть "+serverName+"?"
+        standardButtons:Dialog.Yes|Dialog.No
+        onAccepted:hub.send({op:"leave"})
     }
     FormatMenu { id: formatMenu }
     ProfileCard { id: mini }

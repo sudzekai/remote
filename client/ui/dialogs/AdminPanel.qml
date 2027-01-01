@@ -8,6 +8,42 @@ Popup {
 
     width:win.width;height:win.height
     property int section:0
+    Popup {
+        id:rootPanel;anchors.centerIn:Overlay.overlay;modal:true;width:Math.min(win.width-60,880);height:Math.min(win.height-50,650);padding:22
+        background:Rectangle {color:surface;radius:16;border.color:line}
+        contentItem:ColumnLayout {
+            LabelText {text:"Аккаунты API  ·  "+adminPanel.accounts.length;font.pixelSize:21;font.bold:true}
+            RowLayout {
+                LabelText {text:"Регистрация"}
+                Picker {id:rootMode;Layout.fillWidth:true;model:modeNames;onActivated:adminPanel.send("registration",{mode:modeKeys[currentIndex]})}
+                RemoteButton {visible:modeKeys[rootMode.currentIndex]==="invite";text:"Приглашение на сутки";onClicked:adminPanel.send("rootInvite")}
+            }
+            LabelText {text:adminPanel.message;Layout.fillWidth:true;color:accent}
+            LabelText {text:"Выбранный сервер  ·  "+(adminPanel.room?.name||"—");color:win.dim}
+            ListView {
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:8;model:adminPanel.accounts
+                delegate:Rectangle {
+                    width:ListView.view.width;height:108;radius:12;color:input
+                    ColumnLayout {
+                        anchors.fill:parent;anchors.margins:10
+                        RowLayout {
+                            LabelText {text:modelData.name+"  @"+modelData.id;font.bold:true;Layout.fillWidth:true}
+                            RemoteButton {text:modelData.banned?"Разблокировать":"Блокировать в API";danger:!modelData.banned;onClicked:adminPanel.send("globalBan",{target:modelData.id,value:!modelData.banned})}
+                            RemoteButton {
+                                visible:!!adminPanel.room
+                                readonly property bool member:modelData.rooms.includes(adminPanel.room?.name)
+                                text:member?"Исключить":"Добавить на сервер"
+                                onClicked:adminPanel.send(member?"removeMember":"addMember",{target:modelData.id})
+                            }
+                        }
+                        LabelText {text:"Регистрация  "+memberDate(modelData.created,true)+"    Сообщений  "+modelData.messages+"    В голосовом  "+clockText(Math.floor(modelData.voiceMs/1000));color:win.dim}
+                        LabelText {text:modelData.rooms.join("   ·   ")||"Нет серверов";Layout.fillWidth:true}
+                    }
+                }
+            }
+            RemoteButton {text:"Готово";onClicked:rootPanel.close()}
+        }
+    }
     readonly property int page:room?section:0
     onSelectedIdChanged:{section=0;marked=[];logRows=[]}
     property var stats:({})
@@ -38,6 +74,7 @@ Popup {
     property bool linked:false
     property bool waiting:false
     property var rooms:[]
+    property var accounts:[]
     property string selectedId:""
     property string message:""
     property string action:""
@@ -75,12 +112,12 @@ Popup {
         function onEnded(reason){
             adminPanel.stats={};adminPanel.logRows=[];adminPanel.apiRelease="";logFilter.clear();allRooms.checked=false
             adminPanel.linked=false;adminPanel.waiting=false;adminPanel.message=reason
-            adminPanel.rooms=[];adminPanel.selectedId="";createSecret.clear();confirmAdmin.close()
+            rootPanel.close();adminPanel.accounts=[];adminPanel.rooms=[];adminPanel.selectedId="";createSecret.clear();confirmAdmin.close()
         }
         function onCatalog(result){
             const first=!adminPanel.linked
             adminPanel.linked=true;adminPanel.waiting=false;adminPanel.rooms=result.rooms;adminPanel.marked=[]
-            adminPanel.selectedId=result.id;adminPanel.message=result.text
+            adminPanel.accounts=result.accounts||[];rootMode.currentIndex=modeKeys.indexOf(result.registration||"closed");adminPanel.selectedId=result.id;adminPanel.message=result.text
             if(first&&result.rooms.length){
                 adminPanel.selectedId=result.rooms[0].id;adminPanel.send("list");return
             }
@@ -109,6 +146,7 @@ Popup {
                     Image {source:"qrc:/remote.png";anchors.left:parent.left;anchors.leftMargin:14;y:9;width:42;height:42;mipmap:true}
                     LabelText {text:"Remote Admin";x:14;y:56;font.bold:true;font.pixelSize:21}
                 }
+                RemoteButton {visible:adminPanel.linked;text:"Аккаунты API";Layout.fillWidth:true;onClicked:rootPanel.open()}
                 LabelText {text:adminPanel.linked?apiAddress.text:"Управление API";color:win.dim;Layout.fillWidth:true;elide:Text.ElideRight}
                 Repeater {
                     model:adminPanel.linked&&adminPanel.room?["Обзор","Оформление","Участники","Хранилище","Голос и видео","Мониторинг","Журнал"]:[]
@@ -176,13 +214,13 @@ Popup {
                     visible:adminPanel.page===0;Layout.fillWidth:true;spacing:12
                 LabelText {text:"Параметры сервера";font.bold:true}
                 Field {id:roomName;placeholderText:"Уникальное имя сервера";maximumLength:40}
-                RowLayout {LabelText {text:"Регистрация";color:win.dim} Picker {id:registrationPicker;model:modeNames;currentIndex:2;Layout.fillWidth:true}}
-                Field {visible:!adminPanel.room;id:createSecret;echoMode:TextInput.Password;placeholderText:"Пароль профиля создателя на этом сервере"}
+                RowLayout {LabelText {text:"Вступление";color:win.dim} Picker {id:registrationPicker;model:modeNames;currentIndex:2;Layout.fillWidth:true}}
+                Field {visible:false;id:createSecret;echoMode:TextInput.Password;placeholderText:"Пароль профиля создателя на этом сервере"}
                 LabelText {visible:!adminPanel.room;text:"Для входа в комнату используйте логин создателя API и этот отдельный пароль.";wrapMode:Text.Wrap;Layout.fillWidth:true;color:win.dim}
                 RowLayout {
                     RemoteButton {text:adminPanel.room?"Сохранить":"Создать";main:true
-                        enabled:!!roomName.text.trim()&&(!!adminPanel.room||createSecret.text.length>=8)
-                        onClicked:adminPanel.send(adminPanel.room?"configure":"create",{name:roomName.text,mode:modeKeys[registrationPicker.currentIndex],password:createSecret.text})}
+                        enabled:!!roomName.text.trim()
+                        onClicked:adminPanel.send(adminPanel.room?"configure":"create",{name:roomName.text,mode:modeKeys[registrationPicker.currentIndex]})}
                     Item {Layout.fillWidth:true}
                     RemoteButton {visible:!!adminPanel.room;text:"Удалить сервер";danger:true;onClicked:adminPanel.ask("remove")}
                 }
@@ -220,7 +258,7 @@ Popup {
                         }
                         RemoteButton {visible:!modelData.creator&&!modelData.banned;text:modelData.admin?"Снять права":"Назначить админом"
                             onClicked:adminPanel.send("setAdmin",{target:modelData.id,value:!modelData.admin})}
-                        RemoteButton {text:"Сменить пароль";onClicked:adminPanel.ask("reset",modelData.id)}
+                        RemoteButton {text:"Пароль API";onClicked:adminPanel.ask("reset",modelData.id)}
                     }
                 }
                 RowLayout {
@@ -374,7 +412,7 @@ Popup {
         background:Rectangle {radius:16;color:surface;border.color:line;Snowfall {}}
         contentItem:ColumnLayout {
             spacing:14
-            LabelText {text:adminPanel.action==="reset"?"Новый пароль профиля @"+adminPanel.target:
+            LabelText {text:adminPanel.action==="reset"?"Новый пароль аккаунта API @"+adminPanel.target:
                 adminPanel.action==="storage"?"Применить лимиты? Старые сообщения сверх глубины истории и просроченные вложения будут удалены сразу.":
                 adminPanel.action==="eraseFiles"?"Удалить выбранные вложения ("+adminPanel.marked.length+")? Текст сообщений останется.":
                 adminPanel.action==="clear"?"Удалить сообщения и вложения?":"Удалить сервер вместе с участниками, историей и файлами?";font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}

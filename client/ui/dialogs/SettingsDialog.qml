@@ -8,11 +8,22 @@ Popup {
     property alias device: device
     property alias outputPicker: outputPicker
     property alias master: master
-    property alias staffLogin: staffLogin
-    property alias staffName: staffName
-    property alias staffPassword: staffPassword
     anchors.centerIn:Overlay.overlay;modal:true;width:770;height:Math.min(win.height-28,670);padding:20
     property string tab:"Звук"
+    property bool serverMode:false
+    property int previewColor:0
+    property int previewBanner:0
+    property string previewLogo:""
+    property string previewCover:""
+    property string iconData:""
+    property bool logoDirty:false
+    property bool coverDirty:false
+    function serverSettings(){
+        serverMode=true;tab="Сервер";editRoom.text=serverName;editTextChannel.text=win.chatTitle(win.activeId);editVoiceChannel.text=win.voiceTitle(win.activeId)
+        previewColor=win.roomColor;previewBanner=win.bannerColor
+        previewLogo=roomIcon;previewCover=roomBanner;logoDirty=false;coverDirty=false
+        open()
+    }
     onTabChanged:{captureKey=-1;if(testing)stopTest()}
     property bool testing:false
     property bool restoreMic:false
@@ -38,8 +49,8 @@ Popup {
         restoreMic=false
     }
     onAboutToHide:stopTest()
-    onClosed:{captureKey=-1;staffPassword.clear();oldPassword.clear();newPassword.clear()}
-    onAboutToShow:{if(!connected&&["Аккаунт","Модерация"].includes(tab))tab="Звук";problem="";profileInfo="";nickEdit.text=people.find(p=>p.id===me)?.name||me}
+    onClosed:{if(serverMode){serverMode=false;tab="Звук";previewLogo="";previewCover="";iconData=""}captureKey=-1;oldPassword.clear();newPassword.clear()}
+    onAboutToShow:{if(!connected&&["Аккаунт","Модерация"].includes(tab))tab="Звук";problem="";profileInfo="";if(connected&&accountUid)hub.send({op:"directory"});nickEdit.text=win.accountProfile.name||people.find(p=>p.id===me)?.name||me}
     Timer {
         running:soundDialog.testing;interval:40;repeat:true
         onTriggered:soundDialog.peak=Math.min(1,Math.max(0,1+20*Math.log10(Math.max(hub.testLevel(),0.00001))/70))
@@ -50,7 +61,7 @@ Popup {
             id:settingsNav;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:176;spacing:7
             LabelText {text:"Настройки";font.bold:true;font.pixelSize:22;Layout.bottomMargin:12}
             Repeater {
-                model:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление","Загрузки"].concat(admin?["Модерация"]:[]):["Звук","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление"]
+                model:serverMode?["Сервер","Модерация"]:connected?["Звук","Аккаунт","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление","Загрузки"]:["Звук","Горячие клавиши","Оверлей","Уведомления","Сигналы","Оформление"]
                 RemoteButton {text:modelData;Layout.fillWidth:true;main:soundDialog.tab===text;onClicked:soundDialog.tab=text}
             }
             Item {Layout.fillHeight:true}
@@ -172,7 +183,7 @@ Popup {
                 }
                 RowLayout {
                     Layout.fillWidth:true
-                    LabelText {Layout.fillWidth:true;text:"Регистрация   ·   "+memberDate(profiles[me]?.created);color:win.dim;font.pixelSize:13}
+                    LabelText {Layout.fillWidth:true;text:"Регистрация   ·   "+memberDate(win.accountProfile.created||profiles[me]?.created);color:win.dim;font.pixelSize:13}
                     RemoteButton {text:"Сессии";onClicked:sessionsDialog.open()}
                 }
                 LabelText {text:"Цвет имени";font.bold:true}
@@ -185,7 +196,7 @@ Popup {
                             required property string modelData
                             width:32;height:32;radius:16
                             color:modelData
-                            readonly property bool chosen:profiles[me]?.colorIndex===index+1
+                            readonly property bool chosen:(accountProfile.colorIndex||profiles[me]?.colorIndex)===index+1
                             border.width:chosen?3:paletteMouse.containsMouse?2:0
                             border.color:ink
                             LabelText {anchors.centerIn:parent;visible:parent.chosen;text:"\uf633";font.family:bootstrap.name;color:dark?"#231d30":"#ffffff"}
@@ -193,6 +204,7 @@ Popup {
                         }
                     }
                 }
+                LabelText {visible:!!win.accountUid;text:"Серверов  "+(accountProfile.servers||0)+"    Сообщений  "+(accountProfile.messages||0)+"    В голосовом  "+clockText(Math.floor((accountProfile.voiceMs||0)/1000));color:win.dim}
                 LabelText {text:"Отображаемое имя";color:win.dim}
                 RowLayout {
                     Field {id:nickEdit;maximumLength:32}
@@ -392,31 +404,20 @@ Popup {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignLeft|Qt.AlignTop
                 visible:admin&&soundDialog.tab==="Модерация";spacing:9
                 Layout.fillHeight:true
-                LabelText {text:"Регистрация · "+modeNames[modeKeys.indexOf(registration)];color:win.dim}
+                LabelText {text:"Доступ · "+modeNames[modeKeys.indexOf(registration)];color:win.dim}
                 RowLayout {
-                    visible:registration==="invite"
+                    visible:admin
                     Picker {id:invitePeriod;Layout.fillWidth:true;model:["15 минут","1 час","24 часа","7 дней"];currentIndex:1}
-                    RemoteButton {text:"Создать приглашение";main:true;onClicked:{moderationInfo="";hub.send({op:"invite",seconds:[900,3600,86400,604800][invitePeriod.currentIndex]})}}
+                    SpinBox {id:uses;from:1;to:1000;value:1;editable:true}
+                    RemoteButton {text:"Создать приглашение";main:true;onClicked:{moderationInfo="";hub.send({op:"invite",uses:uses.value,seconds:[900,3600,86400,604800][invitePeriod.currentIndex]})}}
                 }
                 RowLayout {
                     visible:!!issuedCode
                     Field {readOnly:true;text:issuedCode;font.pixelSize:13}
+                    RemoteButton {text:"Отозвать";onClicked:hub.send({op:"revokeInvite",code:issuedCode})}
                     RemoteButton {text:"Копировать";onClicked:{hub.copyCode(issuedCode);moderationInfo="Скопировано"}}
                 }
-                LabelText {visible:registration==="invite";text:issuedCode?"Одноразовый код до "+memberDate(codeUntil,true):"Каждый код действует один раз.";color:win.dim}
-                ColumnLayout {
-                    visible:registration==="closed";Layout.fillWidth:true
-                    RowLayout {
-                        Field {id:staffLogin;maximumLength:32;placeholderText:"Логин"}
-                        Field {id:staffName;maximumLength:32;placeholderText:"Имя участника"}
-                    }
-                    RowLayout {
-                        Field {id:staffPassword;echoMode:TextInput.Password;placeholderText:"Пароль от 8 символов"}
-                        RemoteButton {text:"Создать аккаунт";main:true
-                            enabled:staffLogin.text.trim().length>=3&&staffName.text.trim().length>=2&&staffPassword.text.length>=8
-                            onClicked:{moderationInfo="";hub.send({op:"createAccount",login:staffLogin.text.trim(),name:staffName.text.trim(),password:staffPassword.text});staffPassword.clear()}}
-                    }
-                }
+                LabelText {visible:admin;text:issuedCode?"Код до "+memberDate(codeUntil,true):"Выберите срок и количество использований.";color:win.dim}
                 LabelText {visible:!!moderationInfo;text:moderationInfo;color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
                 LabelText {text:"Ограничения · "+Object.keys(limits).filter(id=>features.some(f=>restriction(id,f))).length;color:win.dim}
                 ListView {
@@ -440,6 +441,52 @@ Popup {
                     RemoteButton {text:"Разблокировать";onClicked:hub.send({op:"unban",target:modelData})}
                 }
             }
+            }
+            ColumnLayout {
+                visible:serverMode&&admin&&soundDialog.tab==="Сервер"
+                Layout.fillWidth:true;spacing:10
+                ServerHeader {title:editRoom.text;logo:previewLogo;banner:previewCover;Layout.fillWidth:true;Layout.preferredHeight:112
+                    tint:win.profilePalette[previewColor-1]||win.brandColor;backgroundTint:win.profilePalette[previewBanner-1]||tint}
+                RowLayout {
+                    Field {id:editTextChannel;maximumLength:40;placeholderText:"Название текстового канала";Layout.fillWidth:true}
+                    Field {id:editVoiceChannel;maximumLength:40;placeholderText:"Название голосового канала";Layout.fillWidth:true}
+                }
+                Field {id:editRoom;maximumLength:40;placeholderText:"Название сервера";Layout.fillWidth:true}
+                RowLayout {
+                    RemoteButton {text:"Аватар";onClicked:{const r=hub.selectImage(false);if(r.data){iconData=r.data;previewLogo=hub.roundAvatar(iconData);logoDirty=true}}}
+                    RemoteButton {text:"Удалить";onClicked:{iconData="";previewLogo="";logoDirty=true}}
+                    RemoteButton {text:"Баннер";onClicked:{const r=hub.selectImage(true);if(r.data){previewCover=r.data;coverDirty=true}}}
+                    RemoteButton {text:"Сбросить";onClicked:{previewCover="";coverDirty=true}}
+                }
+                Repeater {
+                    model:["Основной цвет","Цвет баннера"]
+                    ColumnLayout {
+                        id:colorRow
+                        required property int index
+                        required property string modelData
+                        LabelText {text:colorRow.modelData}
+                        Row {
+                            spacing:8
+                            Repeater {
+                                model:win.profilePalette
+                                Rectangle {
+                                    width:30;height:30;radius:15;color:modelData
+                                    border.width:(colorRow.index?previewBanner:previewColor)===index+1?3:0;border.color:ink
+                                    MouseArea {anchors.fill:parent;onClicked:{if(colorRow.index)previewBanner=index+1;else previewColor=index+1}}
+                                }
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    RemoteButton {text:"Стандартные цвета";onClicked:{previewColor=0;previewBanner=0}}
+                    RemoteButton {text:"Сохранить";main:true;enabled:!!editRoom.text.trim();onClicked:{
+                        hub.send({op:"style",name:editRoom.text.trim(),chatName:editTextChannel.text.trim(),voiceName:editVoiceChannel.text.trim(),color:previewColor,bannerColor:previewBanner})
+                        if(logoDirty)hub.send({op:"brand",target:"icon",text:iconData})
+                        if(coverDirty)hub.send({op:"brand",target:"banner",text:previewCover})
+                    }}
+                }
+                LabelText {text:profileInfo;Layout.fillWidth:true}
             }
             Item {Layout.fillHeight:true;visible:soundDialog.tab!=="Модерация"}
             RemoteButton {text:"Готово";main:true;Layout.alignment:Qt.AlignRight;onClicked:soundDialog.close()}

@@ -54,7 +54,7 @@ func (p *peer) password(q request) {
 		h, e = bcrypt.GenerateFromPassword([]byte(q.Password), 11)
 	}
 	s.mu.Lock()
-	if s.online[p.id] != p || s.db.Users[p.id].Banned {
+	if !p.attached() || s.db.Users[p.id].Banned {
 		return
 	}
 	if !verified {
@@ -114,7 +114,11 @@ func imageDir(kind string) string {
 	return "avatars/"
 }
 func (s *space) imageEvent(id, kind string) []byte {
-	data, _ := os.ReadFile(s.root + imageDir(kind) + id + ".jpg")
+	root := s.root
+	if s.unified {
+		root = "accounts/"
+	}
+	data, _ := os.ReadFile(root + imageDir(kind) + id + ".jpg")
 	return wire(M{"op": kind, "id": id, "data": base64.StdEncoding.EncodeToString(data)})
 }
 func (p *peer) image(kind, encoded string) {
@@ -156,7 +160,7 @@ func (p *peer) image(kind, encoded string) {
 		p.result(kind, "Ошибка записи", false)
 		return
 	}
-	if kind == "avatar" {
+	if kind == "avatar" && s.id != rootID {
 		s.broadcast(s.imageEvent(p.id, kind))
 	} else {
 		p.send(s.imageEvent(p.id, kind))

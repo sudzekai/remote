@@ -15,7 +15,7 @@ Popup {
     contentItem:ColumnLayout {
         spacing:14
         LabelText {text:deleteDialog.operation==="deleteMessage"?"Удалить сообщение?":"Удалить аккаунт @"+deleteDialog.key+"?";font.pixelSize:19;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-        LabelText {Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim;text:deleteDialog.operation==="deleteMessage"?"Сообщение и вложение исчезнут у всех участников.":"Профиль, аватар, сообщения и вложения на этом сервере будут удалены без возможности восстановления."}
+        LabelText {Layout.fillWidth:true;wrapMode:Text.Wrap;color:win.dim;text:deleteDialog.operation==="deleteMessage"?"Сообщение и вложение исчезнут у всех участников.":"Профиль, аватар, сообщения и вложения на всех серверах этого API будут удалены без возможности восстановления."}
         Field {id:verifyDelete;visible:deleteDialog.operation!=="deleteMessage"
             placeholderText:deleteDialog.operation==="deleteSelf"?"Текущий пароль":"Введите логин для подтверждения"
             echoMode:deleteDialog.operation==="deleteSelf"?TextInput.Password:TextInput.Normal}

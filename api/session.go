@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	w "github.com/pion/webrtc/v4"
@@ -15,6 +16,11 @@ import (
 )
 
 type peer struct {
+	visibleRoom               bool
+	parent                    *peer
+	children                  map[string]*peer
+	viewing                   string
+	until                     atomic.Int64
 	public                    []byte
 	voiceSession              string
 	keySent                   bool
@@ -40,6 +46,9 @@ type peer struct {
 }
 
 func (p *peer) send(b []byte) {
+	if p.parent != nil && len(b) > 1 {
+		b = append([]byte(`{"serverId":"`+p.space.id+`",`), b[1:]...)
+	}
 	select {
 	case p.out <- b:
 	default:
@@ -47,6 +56,12 @@ func (p *peer) send(b []byte) {
 	}
 }
 func (s *space) broadcast(b []byte) {
+	if s.clients != nil {
+		for p := range s.clients {
+			p.send(b)
+		}
+		return
+	}
 	for _, p := range s.online {
 		p.send(b)
 	}
@@ -83,7 +98,10 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		h.control(c, scan, q)
 		return
 	}
-	s := h.lookup(q.Server, q.ServerID)
+	s := h.root
+	if s == nil {
+		s = h.lookup(q.Server, q.ServerID)
+	}
 	if s == nil {
 		fail("Сервер не найден")
 		return
@@ -134,7 +152,7 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 		if !valid {
 			id = tokenID(q.Refresh)
 		}
-		if old := s.online[p.id]; q.Automatic && old != nil && old.sid != id && (valid || !browser && q.Refresh != "" && s.db.Users[p.id].Grants[id].Refresh == digestToken(q.Refresh)) {
+		if old := s.online[p.id]; h.root == nil && q.Automatic && old != nil && old.sid != id && (valid || !browser && q.Refresh != "" && s.db.Users[p.id].Grants[id].Refresh == digestToken(q.Refresh)) {
 			s.mu.Unlock()
 			fail("Аккаунт открыт на другом устройстве")
 			return
@@ -154,6 +172,11 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 		return
 	}
 	p.sid = tokenID(pair.Access)
+	if h.root != nil {
+		s.mu.Unlock()
+		h.connectAPI(p, scan, pair)
+		return
+	}
 	p.armExpiry()
 	if old := s.online[p.id]; old != nil {
 		if socket, ok := old.Conn.(*webSocket); ok {

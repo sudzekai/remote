@@ -73,7 +73,7 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.deleted || p.online[p.id] != p || p.db.Users[p.id].Banned || !p.validGrant() {
+	if p.deleted || !p.attached() || p.db.Users[p.id].Banned || !p.validGrant() {
 		http.Error(w, "Нет доступа", 403)
 		return
 	}
@@ -165,7 +165,7 @@ func (p *peer) serveFile(w http.ResponseWriter, r *http.Request, id string) {
 	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(r.Body, size+1))
 	closeErr := out.Close()
 	p.mu.Lock()
-	if p.drafts[id] != d || p.online[p.id] != p || !p.validGrant() || err != nil || closeErr != nil || n != size || p.restricted("text") {
+	if p.drafts[id] != d || !p.attached() || !p.validGrant() || err != nil || closeErr != nil || n != size || p.restricted("text") {
 		if p.drafts[id] == d {
 			p.discard(id)
 		}

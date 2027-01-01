@@ -42,7 +42,7 @@ if(!$Deploy){
  $pack=Join-Path $Work ("pack-"+[guid]::NewGuid().ToString("N"))
  $arm=Join-Path $pack "Remote-Linux-arm64"
  New-Item $arm -ItemType Directory | Out-Null
- Copy-Item "$Work/remote-api","$root/api/VERSION","$root/README.md","$root/CHANGELOG.md","$root/LICENSE","$PSScriptRoot/http.conf","$PSScriptRoot/tls.conf","$PSScriptRoot/remote.service","$PSScriptRoot/install.sh" $arm
+ Copy-Item "$Work/remote-api","$root/api/VERSION","$root/README.md","$root/MIGRATION-3.md","$root/CHANGELOG.md","$root/LICENSE","$PSScriptRoot/http.conf","$PSScriptRoot/tls.conf","$PSScriptRoot/remote.service","$PSScriptRoot/install.sh" $arm
  Copy-Item "$stage/RemoteMedia-LICENSES.txt" $arm
  Copy-Item (Join-Path (go env GOROOT) "LICENSE") "$arm/Go-LICENSE.txt"
  tar.exe -czf "$release/Remote-Linux-arm64.tar.gz" -C $pack Remote-Linux-arm64

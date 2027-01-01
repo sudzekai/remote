@@ -15,8 +15,5 @@ func compatible(client string) bool {
 	if !versionPattern.MatchString(client) || !versionPattern.MatchString(release) {
 		return false
 	}
-	if client == "2.12.0" {
-		return false
-	}
 	return client[:strings.LastIndexByte(client, '.')] == release[:strings.LastIndexByte(release, '.')]
 }

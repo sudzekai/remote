@@ -26,7 +26,7 @@ Rectangle {
                 LabelText { text:"Remote";font.pixelSize:32;font.weight:Font.Bold }
             }
             SettingsButton {enabled:!busy}
-            LabelText { text:"Мои серверы";font.pixelSize:24;font.weight:Font.DemiBold }
+            LabelText { text:"Мои подключения";font.pixelSize:24;font.weight:Font.DemiBold }
             ListView {
                 id:serverList;Layout.fillWidth:true;Layout.preferredHeight:Math.min(count*82,325);clip:true;spacing:8;model:servers
                 delegate: Rectangle {
@@ -41,9 +41,9 @@ Rectangle {
                     MouseArea { anchors.fill:parent;enabled:!busy;onClicked:choose(index);cursorShape:Qt.PointingHandCursor }
                 }
             }
-            RemoteButton { symbol:"\uf64d";text:"Добавить сервер";enabled:!busy;onClicked:choose(-1) }
+            RemoteButton { symbol:"\uf64d";text:"Добавить API";enabled:!busy;onClicked:choose(-1) }
             RemoteButton {text:"Remote Admin";enabled:!busy;onClicked:adminPanel.openPanel()}
-            LabelText { text:"Учётные записи хранятся на каждом\nсервере отдельно.";color:win.dim;lineHeight:1.35 }
+            LabelText { text:"Один аккаунт для всех серверов API.";color:win.dim;lineHeight:1.35 }
         }
         Rectangle {
             Layout.preferredWidth: 470;Layout.fillWidth:true; implicitHeight:form.implicitHeight+56
@@ -52,14 +52,14 @@ Rectangle {
             ColumnLayout {
                 id:form;anchors.fill:parent;anchors.margins:28;spacing:registerMode?6:10;enabled:!busy
                 RowLayout {
-                    LabelText { text:selected<0?"Новый сервер":registerMode?"Регистрация":"Вход на сервер";font.pixelSize:25;font.weight:Font.DemiBold;Layout.fillWidth:true }
+                    LabelText { text:registerMode?"Регистрация":selected<0?"Новое подключение":"Вход в аккаунт";font.pixelSize:25;font.weight:Font.DemiBold;Layout.fillWidth:true }
                     RemoteButton { text:"Удалить";danger:true;visible:selected>=0;onClicked:win.removeServer(selected) }
                 }
-                Field {id:roomField;placeholderText:"Имя сервера (пусто для основного)";maximumLength:40;onTextEdited:password.clear()}
+                Field {id:roomField;visible:false;placeholderText:"Имя сервера (пусто для основного)";maximumLength:40;onTextEdited:password.clear()}
                 Field { id:address;placeholderText:"Домен или IP:порт";onTextEdited:password.clear() }
                 Field { id:tls;visible:/^[0-9.]+(:[0-9]+)?$/.test(address.text)||address.text.startsWith("[");placeholderText:"Домен сертификата TLS для IP";onTextEdited:password.clear() }
                 RowLayout {
-                    RemoteButton { text:"Сохранить сервер";onClicked:enter(true) }
+                    RemoteButton { text:"Подключиться";onClicked:enter(true) }
                     Item { Layout.fillWidth:true }
                     RemoteButton { text:registerMode?"К входу":"Регистрация";onClicked:{registerMode=!registerMode;error="";password.clear()} }
                 }
