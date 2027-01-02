@@ -144,6 +144,8 @@ public:
     Q_INVOKABLE void copyCode(QString code);
     Q_INVOKABLE bool mentionsMe(const QString &text,const QVariantMap &members,const QString &self);
     Q_INVOKABLE bool openChatLink(QString link);
+    Q_INVOKABLE QVariantMap loadDraft(QString uid,QString server);
+    Q_INVOKABLE void storeDraft(QString uid,QString server,QString text,QString reply);
     Q_INVOKABLE QVariantMap roomPrefs(QString uid) const {return settings.value("spaces/"+uid).toMap();}
     Q_INVOKABLE void storeRooms(QString uid,QString last,QStringList order) {
         if(!uid.isEmpty())settings.setValue("spaces/"+uid,QVariantMap{{"last",last},{"order",order}});

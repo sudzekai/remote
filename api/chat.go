@@ -25,7 +25,7 @@ func (p *peer) postChat(q request) {
 	s := p.space
 	t := strings.TrimSpace(q.Text)
 	if p.restricted("text") || (len(t) == 0 && len(q.Files) == 0) || utf8.RuneCountInString(t) > 2000 {
-		if len(q.Files) > 0 {
+		if len(q.Files) > 0 || q.Ack {
 			p.send(wire(M{"op": "batch", "ok": false}))
 		}
 		return
@@ -44,7 +44,10 @@ func (p *peer) postChat(q request) {
 	if len(q.Files) > 0 {
 		p.send(wire(M{"op": "batch", "ok": p.publishFiles(m, q.Files)}))
 	} else {
-		p.post(m)
+		ok := p.post(m)
+		if q.Ack {
+			p.send(wire(M{"op": "batch", "ok": ok}))
+		}
 	}
 }
 

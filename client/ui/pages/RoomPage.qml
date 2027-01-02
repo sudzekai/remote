@@ -39,8 +39,8 @@ Rectangle {
         }
         RowLayout {
             visible:searching&&!voiceSpace
-            Field {id:searchWords;placeholderText:"Слова целиком"}
-            Field {id:bySender;placeholderText:"@логин или имя"}
+            Field {id:searchWords;maximumLength:512;onTextChanged:win.queryChanged();placeholderText:"Слова целиком"}
+            Field {id:bySender;maximumLength:80;onTextChanged:win.queryChanged();placeholderText:"@логин или имя"}
         }
         Rectangle {visible:!videoFull;height:1;Layout.fillWidth:true;color:line}
         Item {
@@ -158,16 +158,17 @@ Rectangle {
                     const distance=event.pixelDelta.y?event.pixelDelta.y*1.6:event.angleDelta.y*1.15
                     const maxY=messages.originY+Math.max(0,messages.contentHeight-messages.height)
                     messages.contentY=Math.max(messages.originY,Math.min(maxY,messages.contentY-distance))
+                    win.browse(distance>0)
                     event.accepted=true
                 }
             }
             ToolIcon {
                 parent:messages;z:20
                 anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:14
-                visible:messages.visible&&!messages.atYEnd&&messages.contentHeight>messages.height
+                visible:messages.visible&&(win.newer||(!messages.atYEnd&&messages.contentHeight>messages.height))
                 glyph:"\uf128";size:21;implicitWidth:42;implicitHeight:42;active:true
                 hint:"К последним сообщениям"
-                onClicked:{searching=false;win.scrollDown()}
+                onClicked:win.latest()
             }
             function scrollToLatest(){
                 if(!followEnd.running||dragging||!visible||searching)return
@@ -181,15 +182,16 @@ Rectangle {
             onContentHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
             onHeightChanged:if(followEnd.running)Qt.callLater(scrollToLatest)
             onDraggingChanged:if(dragging)followEnd.stop()
+            onMovementEnded:{if(atYBeginning)win.browse(true);else if(atYEnd)win.browse(false)}
             onVisibleChanged:if(visible&&followEnd.running)Qt.callLater(scrollToLatest)
-            LabelText { anchors.centerIn:parent;visible:!historyModel.count;color:win.dim;text:"Сообщений пока нет" }
+            LabelText { anchors.centerIn:parent;visible:!historyModel.count&&!pageBusy;color:win.dim;text:searching?"Ничего не найдено":"Сообщений пока нет" }
             delegate:RowLayout {
                 id:messageRow
                 onHeightChanged:if(followEnd.running)Qt.callLater(messages.scrollToLatest)
                 onYChanged:if(followEnd.running&&index===messages.count-1)Qt.callLater(messages.scrollToLatest)
                 readonly property var items:JSON.parse(model.attachmentsJSON||"[]")
                 readonly property var album:items.filter(f=>win.media(f))
-                visible:!win.searching||rules.matches(model.uid,model.author,model.rawText,bySender.text,searchWords.text)
+                visible:true
                 readonly property bool compact:model.grouped&&!win.searching
                 height:visible?implicitHeight+(compact?2+win.density*2:win.gap+3):0
                 ToolTip.visible:rowHover.hovered
@@ -234,7 +236,7 @@ Rectangle {
                         visible:!!model.replyId;Layout.fillWidth:true;Layout.minimumWidth:0;implicitHeight:36;radius:7;color:tint
                         Rectangle {width:3;height:parent.height;radius:2;color:accent}
                         LabelText {anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:8;verticalAlignment:Text.AlignVCenter
-                            text:parent.quote?parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно";color:win.dim;font.pixelSize:13}
+                            text:parent.quote?parent.quote.author+"   "+parent.quote.body:"Показать исходное сообщение";color:win.dim;font.pixelSize:13}
                         MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:jumpTo(model.replyId)}
                     }
                     Item {
@@ -362,12 +364,13 @@ Rectangle {
         RowLayout {
             visible:!voiceSpace&&!!replying;Layout.fillWidth:true;spacing:8
             readonly property var quote:win.original(replying)
-            LabelText {text:parent.quote?"Ответ для "+parent.quote.author+"   "+parent.quote.body:"Сообщение недоступно"
-                Layout.fillWidth:true;Layout.minimumWidth:0;color:accent;font.pixelSize:13}
+            LabelText {text:parent.quote?"Ответ для "+parent.quote.author+"   "+parent.quote.body:"Показать исходное сообщение"
+                Layout.fillWidth:true;Layout.minimumWidth:0;color:accent;font.pixelSize:13;MouseArea {anchors.fill:parent;onClicked:win.jumpTo(win.replying)}}
             ToolIcon {glyph:"\uf659";hint:"Отменить ответ";implicitHeight:27;size:15;onClicked:replying=""}
         }
         RowLayout {
             visible:!voiceSpace;spacing:8
+            ToolIcon {visible:!!composer.text||!!replying||drafts.length>0;enabled:!sending;glyph:"\uf5de";danger:true;hint:"Очистить черновик";onClicked:win.clearDraft()}
             ToolIcon {glyph:"\uf4b3";implicitHeight:46;size:26;reinforced:true;enabled:!sending&&!textLocked;hint:"Вложить файл до "+attachmentLimit+" МБ";onClicked:hub.sendFile()}
             ScrollView {
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:Math.max(46,Math.min(136,composer.contentHeight+24))
@@ -421,6 +424,8 @@ Rectangle {
                 Timer {id:pauseTyping;interval:2400;onTriggered:composer.stopTyping()}
                 Timer {id:refreshTyping;interval:1700;repeat:true;onTriggered:hub.send({op:"typing",value:true})}
                 onTextChanged:{
+                    if(win.draftGuard)return
+                    win.persistDraft()
                     if(!connected||!text.trim()){stopTyping();return}
                     if(!typing){typing=true;hub.send({op:"typing",value:true});refreshTyping.start()}
                     pauseTyping.restart()
@@ -430,9 +435,8 @@ Rectangle {
                     if((!text.trim()&&!drafts.length)||!canPost)return
                     if(Array.from(text.trim()).length>2000){notice="В сообщении больше 2000 символов";return}
                     stopTyping()
-                    if(drafts.length){sending=true;hub.send({op:"chat",text:text,reply:replying,files:drafts.map(f=>f.key)});return}
-                    hub.send({op:"chat",text:text,reply:replying});replying=""
-                    searching=false;clear();forceActiveFocus();scrollDown()
+                    sending=true
+                    hub.send({op:"chat",text:text,reply:replying,files:drafts.map(f=>f.key),ack:true})
                 }
                 }
             }

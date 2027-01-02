@@ -237,11 +237,16 @@ func (h *catalog) filePeer(t, id string) *peer {
 	}
 	return nil
 }
-func (p *peer) snapshot() {
+func (p *peer) snapshot(q request) {
 	s := p.space
 	p.parent.viewing = s.id
 	p.visibleRoom = true
-	p.send(wire(M{"op": "snapshot", "admin": s.isAdmin(p.id), "name": s.db.Name, "history": s.db.History, "storage": s.limits()}))
+	page := historyPage(s.db.History, request{Since: q.Since})
+	page["op"] = "snapshot"
+	page["admin"] = s.isAdmin(p.id)
+	page["name"] = s.db.Name
+	page["storage"] = s.limits()
+	p.send(wire(page))
 	p.send(s.brandEvent())
 	if s.iconPreview != "" {
 		p.send(wire(M{"op": "roomIcon", "icon": s.iconPreview}))
@@ -433,7 +438,11 @@ func (h *catalog) route(p *peer, q request, data []byte) bool {
 		p.result(q.Op, "Сохранено", true)
 		events.record("user", s.id, p.id, q.Op, "оформление")
 	case "view":
-		c.snapshot()
+		c.snapshot(q)
+	case "history":
+		if c.visibleRoom && len(q.Query) <= 8192 && len(q.Sender) <= 512 {
+			c.send(wire(historyPage(c.db.History, q)))
+		}
 	case "voice":
 		if q.Value && !c.browser {
 			c.online[c.id] = c

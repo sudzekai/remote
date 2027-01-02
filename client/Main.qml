@@ -85,7 +85,8 @@ ApplicationWindow {
             return
         }
         pendingView=id;targetMessage=mid
-        hub.send({op:"view",serverId:id})
+        const delta=resumeState&&activeId===id&&!searching&&!newer&&historyModel.count
+        hub.send({op:"view",serverId:id,since:delta?historyModel.get(historyModel.count-1).mid:""})
     }
     function refreshRooms(m){
         const pref=hub.roomPrefs(m.uid)
@@ -104,8 +105,10 @@ ApplicationWindow {
         }
     }
     function applyRoom(m){
+        const same=activeId===m.serverId
+        switchingRoom=true;draftGuard=true;pageSeq++;pageBusy=false;pageTimeout.stop();queryDelay.stop()
         if(activeId&&activeId!==m.serverId){
-            workspace[activeId]={text:composer.text,reply:replying,y:messages.contentY-messages.originY,end:messages.atYEnd}
+            workspace[activeId]={y:messages.contentY-messages.originY,end:messages.atYEnd}
             composer.stopTyping()
             backToChat()
         }
@@ -114,15 +117,18 @@ ApplicationWindow {
         serverPrompt.close();mini.close();memberMenu.close();limitDialog.close();deleteDialog.close();soundDialog.close()
         issuedCode="";serverName=m.name;admin=!!m.admin;people=[];offlineNames=[];typists=[];bans=[];limits={}
         roomIcon="";roomBanner="";searching=false;searchWords.clear();bySender.clear()
-        if(!resumeState){
-            composer.text=workspace[activeId]?.text||""
-            replying=workspace[activeId]?.reply||""
+        if(!same||!resumeState){
+            const saved=hub.loadDraft(accountUid,activeId)
+            composer.text=saved.text||""
+            replying=saved.reply||""
         }
+        draftGuard=false
         storageConfig(m)
+        switchingRoom=false
         hub.send({op:"read"})
         Qt.callLater(()=>{
             if(targetMessage){jumpTo(targetMessage);targetMessage=""}
-            else if(workspace[activeId]&&!workspace[activeId].end){
+            else if(!same&&workspace[activeId]&&!workspace[activeId].end){
                 followEnd.stop();messages.forceLayout()
                 messages.contentY=messages.originY+workspace[activeId].y
             }
@@ -154,7 +160,7 @@ ApplicationWindow {
         if(m.op==="revoked"){
             if(m.serverId===voiceId&&joined)toggleJoin()
             delete workspace[m.serverId]
-            if(activeId===m.serverId){composer.clear();activeId="";historyModel.clear();hub.batchResult(true);mini.close();soundDialog.close();viewer.close();memberMenu.close();avatars={};people=[];offlineNames=[];limits={};bans=[];roomIcon="";roomBanner=""}
+            if(activeId===m.serverId){clearDraft();activeId="";historyModel.clear();hub.batchResult(true);mini.close();soundDialog.close();viewer.close();memberMenu.close();avatars={};people=[];offlineNames=[];limits={};bans=[];roomIcon="";roomBanner=""}
             if(pendingView===m.serverId)pendingView=""
             return true
         }
@@ -481,6 +487,99 @@ ApplicationWindow {
     }
     property var servers: []
     ListModel { id: historyModel }
+    property bool older:false
+    property bool newer:false
+    property bool pageBusy:false
+    property int pageSeq:0
+    property string around:""
+    property bool switchingRoom:false
+    readonly property int historyLimit:Math.min(depth,120)
+    function requestPage(direction="",mid=""){
+        if(!activeId||!connected||pendingView||resumeState)return
+        if(direction&&(!historyModel.count||pageBusy))return
+        const packet={op:"history",seq:++pageSeq,serverId:activeId}
+        if(direction==="before")packet.before=historyModel.get(0).mid
+        if(direction==="after")packet.after=historyModel.get(historyModel.count-1).mid
+        if(searching){packet.query=searchWords.text;packet.sender=bySender.text}
+        around=mid
+        if(mid)packet.around=mid
+        pageBusy=true;pageTimeout.restart();hub.send(packet)
+    }
+    Timer {id:pageTimeout;interval:12000;onTriggered:{pageSeq++;pageBusy=false;notice="Не удалось загрузить сообщения"}}
+    Timer {id:queryDelay;interval:260;onTriggered:if(searching)requestPage()}
+    function queryChanged(){
+        if(searching&&!switchingRoom){pageSeq++;pageBusy=true;queryDelay.restart()}
+    }
+    function appendPage(m){
+        if(m.seq!==pageSeq)return
+        pageBusy=false;pageTimeout.stop()
+        const rows=m.history||[],before=m.mode==="before",after=m.mode==="after"
+        const anchor=messages.atYBeginning&&historyModel.count?0:messages.indexAt(8,messages.contentY+1)
+        const item=anchor>=0?messages.itemAtIndex(anchor):null
+        const id=anchor>=0?String(historyModel.get(anchor).mid):"",offset=item?messages.contentY-item.y:0
+        followEnd.stop()
+        if(!before&&!after)historyModel.clear()
+        if(!after)older=!!m.older
+        if(!before)newer=!!m.newer
+        if(before){
+            for(let i=rows.length-1;i>=0;i--)addMessage(rows[i],false,true,true)
+        }else for(const row of rows)addMessage(row,false,false,true)
+        if(before||after){
+            messages.forceLayout()
+            const restored=original(id)
+            if(restored){
+                settlePage.mid=id
+                settlePage.offset=offset
+                settlePage.seq=pageSeq
+                settlePage.attempts=0
+                settlePage.place()
+                settlePage.restart()
+            }
+        }else if(around){
+            const mid=around;around=""
+            if(original(mid))jumpTo(mid)
+            else notice="Сообщение больше недоступно"
+        }else scrollDown()
+    }
+    Timer {
+        id:settlePage;interval:16;repeat:true
+        property int attempts:0
+        property string mid:""
+        property int seq:0
+        property real offset:0
+        function place(){
+            const row=original(mid)
+            if(!row||seq!==pageSeq||followEnd.running||messages.dragging){stop();return}
+            messages.forceLayout()
+            messages.positionViewAtIndex(row.index,ListView.Beginning)
+            messages.forceLayout()
+            const current=messages.itemAtIndex(row.index)
+            if(current)messages.contentY=current.y+offset
+        }
+        onTriggered:{place();if(++attempts>=6)stop()}
+    }
+    function browse(up){
+        settlePage.stop()
+        if(pageBusy||voiceSpace||!messages.visible)return
+        if(up&&older&&messages.contentY<=messages.originY+90)requestPage("before")
+        if(!up&&newer&&messages.contentY+messages.height>=messages.originY+messages.contentHeight-90)requestPage("after")
+    }
+    function latest(){
+        if(searching)searching=false
+        else if(newer||pageBusy)requestPage()
+        else scrollDown()
+    }
+    property bool draftGuard:false
+    function persistDraft(){
+        if(!draftGuard&&accountUid&&activeId)hub.storeDraft(accountUid,activeId,composer.text,replying)
+    }
+    function clearDraft(){
+        if(sending)return
+        for(const entry of drafts.slice())hub.draftAction(entry.id,"remove")
+        composer.clear();replying="";persistDraft()
+    }
+    onReplyingChanged:persistDraft()
+
     property int depth:150
     property int attachmentLimit:100
     property bool searching:false
@@ -494,8 +593,16 @@ ApplicationWindow {
     function storageConfig(m){
         viewer.close();mediaMenu.close()
         depth=m.storage?.Depth||150;attachmentLimit=m.storage?.MaxMB||100
-        historyModel.clear()
-        for(const msg of (m.history||[]))addMessage(msg)
+        const delta=m.mode==="delta"
+        const follow=!delta||messages.atYEnd
+        if(delta){
+            const retained=new Set(m.ids||[])
+            for(let i=historyModel.count-1;i>=0;--i)if(!retained.has(historyModel.get(i).mid))removeHistoryRow(i)
+        }else historyModel.clear()
+        older=!!m.older;newer=!!m.newer
+        for(const msg of (m.history||[]))addMessage(msg,false,false,true)
+        if(delta)older=m.total>historyModel.count
+        if(follow)scrollDown()
     }
     function choose(i) {
         selected=i
@@ -626,7 +733,10 @@ ApplicationWindow {
     }
     function jumpTo(mid){
         const row=original(mid)
-        if(!row){notice="Сообщение больше недоступно";return}
+        if(!row||searching){
+            switchingRoom=true;searching=false;switchingRoom=false
+            backToChat();requestPage("",mid);return
+        }
         followEnd.stop();searching=false;backToChat()
         Qt.callLater(()=>{
             messages.cancelFlick();messages.forceLayout()
@@ -657,7 +767,11 @@ ApplicationWindow {
             messages.scrollToLatest()
         }
     }
-    onSearchingChanged:if(searching)followEnd.stop()
+    onSearchingChanged:{
+        if(switchingRoom)return
+        if(searching){followEnd.stop();queryChanged()}
+        else{queryDelay.stop();if(activeId)requestPage()}
+    }
     MessageToast { id: toast }
     function removeHistoryRow(i) {
         historyModel.remove(i)
@@ -670,15 +784,23 @@ ApplicationWindow {
             new Date(row.timestamp).toDateString()===new Date(prev.timestamp).toDateString()
         historyModel.setProperty(i,"grouped",grouped)
     }
-    function addMessage(m,live=false) {
+    function addMessage(m,live=false,prepend=false,quiet=false) {
+        if(m.mid&&original(m.mid))return
         const mine=m.id===me
         const follow=!live||mine||messages.atYEnd||followEnd.running
-        if(live&&mine)searching=false
+        if(live&&searching){if(mine)searching=false;else queryChanged();return}
+        if(live&&newer){if(mine)requestPage();return}
         const files=hub.messageFiles(m)
-        historyModel.append({timestamp:Number(m.time),grouped:false,attachmentsJSON:JSON.stringify(files),rawText:(m.text||"")+" "+files.map(f=>f.filename).join(" "),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me})
-        regroup(historyModel.count-1)
-        if(historyModel.count>depth)removeHistoryRow(0)
-        if(follow)scrollDown()
+        const row={timestamp:Number(m.time),grouped:false,attachmentsJSON:JSON.stringify(files),rawText:(m.text||"")+" "+files.map(f=>f.filename).join(" "),removed:!!m.removed,mid:m.mid||"",uid:m.id,author:m.name,replyId:m.reply||"",sourceText:m.text||"",whenText:Qt.formatTime(new Date(m.time),"hh:mm"),own:m.id===me}
+        if(prepend){
+            historyModel.insert(0,row)
+            if(historyModel.count>1)regroup(1)
+            if(historyModel.count>historyLimit){historyModel.remove(historyModel.count-1);newer=true}
+        }else{
+            historyModel.append(row);regroup(historyModel.count-1)
+            if(historyModel.count>historyLimit){removeHistoryRow(0);older=depth>historyLimit}
+        }
+        if(!quiet&&follow)scrollDown()
     }
     Connections {
         id:roomEvents;target: hub
@@ -734,9 +856,9 @@ ApplicationWindow {
             if(routeEvent(m))return
             switch(m.op){
             case "batch":
-                sending=false;hub.batchResult(m.ok)
+                sending=false;if(drafts.length)hub.batchResult(m.ok)
                 if(m.ok){replying="";composer.clear();composer.forceActiveFocus();searching=false;scrollDown()}
-                else notice="Не удалось отправить. Повторите загрузку"
+                else notice="Отправка не удалась. Черновик сохранён"
                 break
             case "limits":
                 clockOffset=m.now-Date.now();serverClock=m.now;limits=m.items
@@ -744,7 +866,7 @@ ApplicationWindow {
                 if(activeId===voiceId&&voiceLocked&&joined)toggleJoin()
                 if(activeId===voiceId&&screenLocked){shareDialog.close();if(presenting)hub.stopShare()}
                 if(activeId===voiceId&&cameraLocked){camDialog.close();if(cameraOn)hub.stopCamera()}
-                if(textLocked){composer.stopTyping();hub.batchResult(true)}
+                if(textLocked)composer.stopTyping()
                 break
             case "invite":
                 if(admin){issuedCode=m.code;codeUntil=m.expires;moderationInfo=""}
@@ -816,7 +938,8 @@ ApplicationWindow {
             case "typing":typingStatus(m.id,m.value);break
             case "voiceDenied":if(joined)toggleJoin();notice=m.text;break
             case "idle":if(joined)toggleJoin();notice="Отключено за неактивность";break
-            case "reloadChat":storageConfig(m);break
+            case "historyPage":appendPage(m);break
+            case "reloadChat":pageSeq++;pageBusy=false;storageConfig(m);if(searching)queryChanged();break
             case "chat":
                 if(m.roomCount!==undefined){
                     roomMessages=m.roomCount
@@ -824,7 +947,7 @@ ApplicationWindow {
                     counts[m.id]=m.sentCount;sentCounts=counts
                 }
                 typingStatus(m.id,false);addMessage(m,true);break
-            case "clear": replying="";toast.hide();historyModel.clear();break
+            case "clear": pageSeq++;pageBusy=false;older=false;newer=false;replying="";toast.hide();historyModel.clear();break
             }
         }
     }

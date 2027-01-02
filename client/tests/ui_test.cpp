@@ -108,6 +108,16 @@ static bool reconnectTest(Bridge &bridge,int port){
     if(!peer.join(true,true)||!wait([&]{return a==4&&b==2;})){qWarning()<<"rejoin";return false;}
     peer.join(false,false);
     bridge.join(false,false);
+    bool searchHit=false,acknowledged=false;
+    QObject::connect(&bridge,&Bridge::eventData,&scope,[&](QVariantMap data){
+        if(data["op"]=="historyPage"&&data["seq"].toInt()==12)
+            searchHit=data["history"].toList().size()==1&&data["history"].toList().first().toMap()["text"]=="background";
+        if(data["op"]=="batch"&&data["ok"].toBool())acknowledged=true;
+    });
+    bridge.send({{"op","history"},{"query","background"},{"seq",12},{"serverId","legacy"}});
+    if(!wait([&]{return searchHit;}))return false;
+    bridge.send({{"op","chat"},{"ack",true},{"text","confirmed"},{"serverId","legacy"}});
+    if(!wait([&]{return acknowledged;}))return false;
     peer.logout();
     offline=false;
     bridge.logout();
@@ -143,6 +153,19 @@ int main(int argc, char **argv) {
     Bridge bridge(tray,data.path());
     oldAccounts.sync();if(oldAccounts.contains("login/old"))return 1;
     if(int port=qEnvironmentVariableIntValue("REMOTE_TEST_PORT"))return reconnectTest(bridge,port)?0:1;
+    QTemporaryDir journal;
+    if(!journal.isValid())return 1;
+    {
+        Bridge previous(tray,journal.path());
+        previous.storeDraft("alice","one","**draft**","123");
+    }
+    {
+        Bridge next(tray,journal.path());
+        if(next.loadDraft("alice","one")["reply"]!="123"||next.loadDraft("alice","one")["text"]!="**draft**"||
+           !next.loadDraft("bob","one").isEmpty()||!next.loadDraft("alice","two").isEmpty())return 1;
+        next.storeDraft("alice","one","","");
+        if(!next.loadDraft("alice","one").isEmpty())return 1;
+    }
     AdminLink control;
     Updates updates(false);
     ClientRules rules;
@@ -268,6 +291,17 @@ int main(int argc, char **argv) {
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("skeleton.png");
     check("applyRoom({serverId:'one',name:'First?',admin:true,history:[]});composer.text==='draft'");
     check("stage.width>300 && stage.visible");
+    check("composer.text='**draft**';replying='abc';hub.loadDraft('test','one').reply==='abc' && !hub.loadDraft('other','one').text && !hub.loadDraft('test','two').text");
+    check("clearDraft();!composer.text && !replying && !hub.loadDraft('test','one').text");
+    check("composer.text='draft';depth=200;for(let i=40;i<160;i++)addMessage({mid:String(i),time:i,name:'Alice',id:'alice',text:'Row '+i},false,false,true);historyModel.count===120");
+    check("followEnd.stop();messages.forceLayout();messages.positionViewAtIndex(0,ListView.Beginning);true");
+    check("messages.atYBeginning && messages.itemAtIndex(0)!==null");
+    check("appendPage({seq:pageSeq,mode:'before',older:false,history:Array.from({length:40},(_,i)=>({mid:String(i),time:i,name:'Alice',id:'alice',text:'Row '+i}))});historyModel.count===120 && original('40').index===40 && newer");
+    check("!followEnd.running && messages.itemAtIndex(40)!==null");
+    check("Math.abs(messages.itemAtIndex(40).y-messages.contentY)<3");
+    check("appendPage({seq:pageSeq,mode:'after',newer:false,history:[{mid:'119',time:119,id:'alice',name:'Alice'},{mid:'120',time:120,id:'alice',name:'Alice'}]});historyModel.count===120 && original('120').index===119");
+    check("storageConfig({mode:'delta',ids:['120','121'],total:2,history:[{id:'alice',name:'Alice',mid:'121',time:121}]});historyModel.count===2 && original('120').index===0");
+    check("historyModel.clear();true");
     auto list=window->findChild<QQuickItem*>("userServerList");
     if(!list)return 1;
     auto mouseAt=[&](QEvent::Type type,int y,int x=24){

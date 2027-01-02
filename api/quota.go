@@ -152,7 +152,10 @@ func (s *space) clean(l storageLimits, ids []string, now time.Time) string {
 	for _, m := range remove {
 		s.eraseFile(m)
 	}
-	event := wire(M{"op": "reloadChat", "history": next, "storage": l})
+	page := historyPage(next, request{})
+	page["op"] = "reloadChat"
+	page["storage"] = l
+	event := wire(page)
 	for _, p := range s.listeners() {
 		if p.parent == nil || p.visibleRoom {
 			p.send(event)

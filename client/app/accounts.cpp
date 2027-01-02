@@ -54,6 +54,26 @@ void Bridge::save(QVariantList servers) {
     settings.sync();
 }
 
+static QString draftKey(const QString &address,const QString &tls,const QString &uid,const QString &server){
+    QJsonArray tuple{address.toLower(),tls.toLower(),uid,server};
+    return "drafts/"+QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(tuple).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+}
+
+QVariantMap Bridge::loadDraft(QString uid,QString server){
+    const auto key=draftKey(loginAddress,loginTls,uid,server);
+    return QJsonDocument::fromJson(protect(accounts.value(key).toByteArray(),key,false)).object().toVariantMap();
+}
+
+void Bridge::storeDraft(QString uid,QString server,QString text,QString reply){
+    if(uid.isEmpty()||server.isEmpty())return;
+    const auto key=draftKey(loginAddress,loginTls,uid,server);
+    if(text.isEmpty()&&reply.isEmpty()){accounts.remove(key);accounts.sync();return;}
+    QJsonObject data{{"text",text},{"reply",reply}};
+    const auto sealed=protect(QJsonDocument(data).toJson(QJsonDocument::Compact),key,true);
+    if(!sealed.isEmpty())accounts.setValue(key,sealed);
+    else emit note("Не удалось сохранить черновик");
+}
+
 void Bridge::passwordChange(QString id,QString old,QString password) {
     send({{"op","password"},{"target",id},{"password",password},{"text",old}});
 }
