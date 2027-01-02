@@ -72,6 +72,7 @@ func (p *peer) post(m M) bool {
 	}
 	if len(before) >= s.limits().Depth {
 		s.eraseFile(before[0])
+		before[0] = nil
 	}
 	m["sentCount"] = s.db.Users[p.id].Messages
 	m["roomCount"] = s.calls.messages

@@ -196,9 +196,13 @@ func (s *space) checkIdle(now time.Time) {
 		s.presence()
 	}
 }
-func (h *catalog) idleLoop() {
+func (h *catalog) idleLoop(stop <-chan struct{}) {
 	for {
-		time.Sleep(10 * time.Second)
+		select {
+		case <-stop:
+			return
+		case <-time.After(10 * time.Second):
+		}
 		h.mu.RLock()
 		for _, s := range h.rooms {
 			s.mu.Lock()

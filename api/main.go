@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"log"
@@ -98,22 +99,8 @@ func main() {
 	for _, s := range h.rooms {
 		s.indexFiles()
 	}
-	go h.expire()
-	go h.idleLoop()
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-quit
-		h.mu.RLock()
-		stopped := time.Now()
-		for _, s := range h.rooms {
-			s.mu.Lock()
-			s.trackCalls(stopped, true)
-			s.mu.Unlock()
-		}
-		h.mu.RUnlock()
-		os.Exit(0)
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -125,5 +112,8 @@ func main() {
 	})
 	mux.HandleFunc("/room", h.room)
 	h.webRoutes(mux)
-	startupFailure((&http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}).ListenAndServe())
+	server := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	if err := h.serve(ctx, server); err != nil {
+		startupFailure(err)
+	}
 }

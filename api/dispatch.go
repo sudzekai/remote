@@ -1,36 +1,31 @@
 package main
 
 import (
-	"encoding/json"
 	"strings"
 )
 
-func (p *peer) handle(b []byte) {
-	s := p.space
-	if len(b) == 0 || s.db.Users[p.id].Banned {
-		return
-	}
-
-	if b[0] != '{' {
-		return
-	}
-	var q request
-	if len(b) > 270000 || json.Unmarshal(b, &q) != nil {
-		return
-	}
-	if p.browser {
-		switch q.Op {
-		case "sessions", "revoke", "nickname", "color", "avatar", "userBanner", "getBanner", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing":
-		case "watch":
-			for _, k := range q.Live {
-				if !strings.HasPrefix(k, "C") {
-					return
-				}
+// Check the browser command set before dispatch to either catalog or room.
+func (q *request) allowBrowser() bool {
+	switch q.Op {
+	case "directory", "view", "history", "read", "join", "leave", "notifySettings", "silence", "logout",
+		"sessions", "revoke", "nickname", "color", "avatar", "userBanner", "getBanner", "password", "ping", "voice", "mute", "deaf", "rtc", "camera", "chat", "typing":
+		return true
+	case "watch":
+		for _, k := range q.Live {
+			if !strings.HasPrefix(k, "C") {
+				return false
 			}
-			q.Stills = nil
-		default:
-			return
 		}
+		q.Stills = nil
+		return true
+	}
+	return false
+}
+
+func (p *peer) handleRequest(q request) {
+	s := p.space
+	if s.db.Users[p.id].Banned {
+		return
 	}
 	if p.sessionAction(q) {
 		return

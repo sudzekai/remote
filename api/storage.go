@@ -34,6 +34,7 @@ type space struct {
 	sql          *sql.DB
 }
 type catalog struct {
+	upgrades    connectionSet
 	root        *space
 	mediaAPI    *w.API
 	mu          sync.RWMutex // Always lock the catalog before a space.
@@ -297,6 +298,42 @@ func (h *catalog) importLegacy() error {
 	}
 	if _, e = tx.Exec("INSERT INTO remote_control (singleton,revision,owner_login,owner_hash) VALUES (1,1,?,?)", h.owner, h.hash); e != nil {
 		return e
+	}
+	return tx.Commit()
+}
+
+// Only changes to the room itself and, optionally, one membership.
+// Never rewrite chat history for a role, invitation or display setting.
+func (s *space) saveSettings(member string) error {
+	if s.deleted || s.id == rootID {
+		return errors.New("invalid room")
+	}
+	tx, err := s.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE remote_servers SET name_key=?,display_name=?,closed=? WHERE id=?", []byte(key(s.db.Name)), []byte(s.db.Name), s.db.Closed, s.id); err != nil {
+		return err
+	}
+	if err = s.writePolicy(tx); err != nil {
+		return err
+	}
+	if member != "" {
+		u, ok := s.db.Users[member]
+		if !ok || s.unified && member == *admin {
+			return errors.New("invalid member")
+		}
+		data, err := s.memberData(u)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM remote_members WHERE server_id=? AND login=?", s.id, member); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO remote_members (server_id,login,profile) VALUES (?,?,?)", s.id, member, data); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

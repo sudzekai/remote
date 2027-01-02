@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -45,10 +44,19 @@ type peer struct {
 	changed        time.Time
 }
 
-func (p *peer) send(b []byte) {
-	if p.parent != nil && len(b) > 1 {
-		b = append([]byte(`{"serverId":"`+p.space.id+`",`), b[1:]...)
+func (s *space) scoped(b []byte) []byte {
+	if len(b) <= 1 {
+		return b
 	}
+	return append([]byte(`{"serverId":"`+s.id+`",`), b[1:]...)
+}
+func (p *peer) send(b []byte) {
+	if p.parent != nil {
+		b = p.space.scoped(b)
+	}
+	p.enqueue(b)
+}
+func (p *peer) enqueue(b []byte) {
 	select {
 	case p.out <- b:
 	default:
@@ -57,8 +65,16 @@ func (p *peer) send(b []byte) {
 }
 func (s *space) broadcast(b []byte) {
 	if s.clients != nil {
+		var scoped []byte
 		for p := range s.clients {
-			p.send(b)
+			if p.parent == nil {
+				p.enqueue(b)
+				continue
+			}
+			if scoped == nil {
+				scoped = s.scoped(b)
+			}
+			p.enqueue(scoped)
 		}
 		return
 	}
@@ -81,6 +97,10 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
+	if !h.upgrades.add(c) {
+		return
+	}
+	defer h.upgrades.done(c)
 	fmt.Fprintf(c, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: remote-v1\r\nX-Remote-Version: %s\r\n\r\n", release)
 	c.SetDeadline(time.Now().Add(15 * time.Second))
 	scan := bufio.NewScanner(rw.Reader)
@@ -99,9 +119,6 @@ func (h *catalog) room(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := h.root
-	if s == nil {
-		s = h.lookup(q.Server, q.ServerID)
-	}
 	if s == nil {
 		fail("Сервер не найден")
 		return
@@ -136,7 +153,7 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 	fail := func(t string) {
 		c.Write(wire(M{"op": "error", "text": t, "expired": t == invalidSession || t == "Доступ закрыт"}))
 	}
-	p := &peer{browser: browser, space: s, mediaAPI: h.mediaAPI, Conn: c, out: make(chan []byte, 64), id: q.Login}
+	p := &peer{browser: browser, space: s, mediaAPI: h.mediaAPI, Conn: c, id: q.Login}
 	s.mu.Lock()
 	if s.deleted || s.db.Users[p.id].Banned || verified != "" && verified != s.db.Users[p.id].Hash {
 		s.mu.Unlock()
@@ -148,15 +165,6 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 	var ok bool
 	if q.Op == "resume" {
 		g, valid := s.access(p.id, q.Access, browser)
-		id := tokenID(q.Access)
-		if !valid {
-			id = tokenID(q.Refresh)
-		}
-		if old := s.online[p.id]; h.root == nil && q.Automatic && old != nil && old.sid != id && (valid || !browser && q.Refresh != "" && s.db.Users[p.id].Grants[id].Refresh == digestToken(q.Refresh)) {
-			s.mu.Unlock()
-			fail("Аккаунт открыт на другом устройстве")
-			return
-		}
 		if valid {
 			pair = tokenPair{Access: q.Access, Lifetime: (g.Until - time.Now().UnixMilli()) / 1000}
 			ok = true
@@ -172,95 +180,6 @@ func (h *catalog) joinRoom(c net.Conn, scan roomReader, s *space, q request, ver
 		return
 	}
 	p.sid = tokenID(pair.Access)
-	if h.root != nil {
-		s.mu.Unlock()
-		h.connectAPI(p, scan, pair)
-		return
-	}
-	p.armExpiry()
-	if old := s.online[p.id]; old != nil {
-		if socket, ok := old.Conn.(*webSocket); ok {
-			socket.replaced()
-		} else {
-			old.Close()
-		}
-	}
-	s.online[p.id] = p
-	events.record("user", s.id, p.id, q.Op, "подключение")
-	s.visit(p.id)
-	go func() {
-		for b := range p.out {
-			if b == nil {
-				c.Close()
-				return
-			}
-			c.SetWriteDeadline(time.Now().Add(6 * time.Second))
-			if _, e := c.Write(b); e != nil {
-				c.Close()
-				return
-			}
-		}
-	}()
-	welcome := M{"op": "welcome", "serverId": s.id, "id": p.id, "admin": s.isAdmin(p.id), "creator": p.id == *admin, "storage": s.limits(), "history": s.db.History, "name": s.db.Name}
-	if !browser {
-		welcome["tokens"] = pair
-	}
-	p.send(wire(welcome))
-	p.send(s.brandEvent())
-	s.presence()
-	for id := range s.db.Users {
-		if _, e := os.Stat(s.root + "avatars/" + id + ".jpg"); e == nil {
-			p.send(s.imageEvent(id, "avatar"))
-		}
-	}
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.online[p.id] == p {
-			delete(s.online, p.id)
-			events.record("user", s.id, p.id, "disconnect", "выход")
-			if !s.deleted {
-				s.visit(p.id)
-			}
-			s.presence()
-		}
-		if p.expiry != nil {
-			p.expiry.Stop()
-		}
-		p.stopMedia()
-		p.discardExpired(time.Time{})
-		close(p.out)
-	}()
-	window := time.Now()
-	bytes, events, controls := 0, 0, 0
-	for {
-		c.SetReadDeadline(time.Now().Add(55 * time.Second))
-		if !scan.Scan() {
-			return
-		}
-		b := scan.Bytes()
-		if len(b) == 0 {
-			continue
-		}
-		if time.Since(window) >= time.Second {
-			window = time.Now()
-			bytes, events, controls = 0, 0, 0
-		}
-		bytes += len(b)
-		events++
-		if b[0] == '{' {
-			controls++
-		}
-		if bytes > 16<<20 || events > 400 || controls > 20 {
-			return
-		}
-		s.mu.Lock()
-		if s.deleted || s.online[p.id] != p || s.db.Users[p.id].Banned || !p.validGrant() {
-			s.mu.Unlock()
-			return
-		}
-		p.handle(b)
-		s.mu.Unlock()
-	}
+	h.connectAPI(p, scan, pair)
 }

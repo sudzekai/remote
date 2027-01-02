@@ -69,9 +69,7 @@ func (p *peer) password(q request) {
 	u = before
 	u.Hash = string(h)
 	u.Grants = nil
-	s.db.Users[id] = u
-	if s.save() != nil {
-		s.db.Users[id] = before
+	if s.updateAccount(id, u) != nil {
 		fail("Ошибка сохранения")
 		return
 	}
@@ -95,12 +93,9 @@ func (p *peer) nickname(name string) {
 			return
 		}
 	}
-	old := s.db.Users[p.id]
-	u := old
+	u := s.db.Users[p.id]
 	u.Name = name
-	s.db.Users[p.id] = u
-	if s.save() != nil {
-		s.db.Users[p.id] = old
+	if s.updateAccount(p.id, u) != nil {
 		p.result("nickname", "Ошибка записи", false)
 		return
 	}

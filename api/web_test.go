@@ -11,9 +11,14 @@ import (
 )
 
 func TestWebSession(t *testing.T) {
-	s := testSpace(t)
-	s.db.Users["other"] = account{Name: "Other"}
-	h := testCatalog(s)
+	h := unifiedFixture(t)
+	s := h.resolve("")
+	target := s.db.Users["sudzekai"]
+	target.Admin = false
+	s.db.Users["sudzekai"] = target
+	if !s.isAdmin("user") {
+		t.Fatal("missing test moderator")
+	}
 	mux := http.NewServeMux()
 	h.webRoutes(mux)
 	server := httptest.NewTLSServer(mux)
@@ -57,10 +62,13 @@ func TestWebSession(t *testing.T) {
 	if c.ReadJSON(&m) != nil || m["op"] != "welcome" || m["id"] != "user" {
 		t.Fatal("welcome")
 	}
-	c.WriteJSON(M{"op": "voice", "value": true})
-	c.WriteJSON(M{"op": "share", "value": true})
-	c.WriteJSON(M{"op": "ban", "target": "other"})
-	c.WriteJSON(M{"op": "chat", "text": "browser"})
+	c.WriteJSON(M{"serverId": s.id, "op": "view"})
+	c.WriteJSON(M{"serverId": s.id, "op": "voice", "value": true})
+	c.WriteJSON(M{"serverId": s.id, "op": "share", "value": true})
+	for _, op := range []string{"role", "ban", "kick", "style"} {
+		c.WriteJSON(M{"serverId": s.id, "op": op, "target": "sudzekai", "value": true, "name": "Changed"})
+	}
+	c.WriteJSON(M{"serverId": s.id, "op": "chat", "text": "browser"})
 	for {
 		var next M
 		if e := c.ReadJSON(&next); e != nil {
@@ -74,7 +82,7 @@ func TestWebSession(t *testing.T) {
 		}
 	}
 	s.mu.Lock()
-	blocked := !s.online["user"].voice && !s.online["user"].screen && !s.db.Users["other"].Banned
+	blocked := !s.online["user"].voice && !s.online["user"].screen && !s.db.Users["sudzekai"].Banned && !s.db.Users["sudzekai"].Left && !s.db.Users["sudzekai"].Admin && s.db.Name == "Room"
 	s.mu.Unlock()
 	if !blocked {
 		t.Fatal("unprotected call or admin privileges")

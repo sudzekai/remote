@@ -242,7 +242,7 @@ func (h *catalog) manage(q request) (string, string) {
 		}
 		old := s.db.Policy.Video
 		s.db.Policy.Video = l
-		if s.save() != nil {
+		if s.saveSettings("") != nil {
 			s.db.Policy.Video = old
 			return id, failed
 		}
@@ -268,7 +268,7 @@ func (h *catalog) manage(q request) (string, string) {
 		}
 		s.db.Name = name
 		s.db.Closed = q.Value
-		if s.save() != nil {
+		if s.saveSettings("") != nil {
 			s.db.Name = old
 			s.db.Closed = closed
 			s.db.Policy = policy

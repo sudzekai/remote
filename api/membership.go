@@ -15,6 +15,9 @@ type roomTicket struct {
 func (h *catalog) refreshDirectories(id string) {
 	for p := range h.root.clients {
 		if p.id == id || id == "" {
+			if id == "" {
+				h.subscribeRooms(p)
+			}
 			p.send(wire(h.directory(p)))
 		}
 	}
@@ -115,7 +118,7 @@ func (h *catalog) membership(p *peer, q request) {
 			delete(codes, key)
 		}
 		s.db.Policy.Invitations = codes
-		if s.save() != nil {
+		if s.saveSettings("") != nil {
 			s.db.Policy = before
 			fail()
 			return
@@ -179,7 +182,7 @@ func (h *catalog) membership(p *peer, q request) {
 		}
 	}
 	s.db.Users[id] = m
-	if s.save() != nil {
+	if s.saveSettings(id) != nil {
 		s.db.Policy = before
 		if exists {
 			s.db.Users[id] = old

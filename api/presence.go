@@ -18,6 +18,39 @@ func (s *space) presence() {
 	now := time.Now()
 	s.trackCalls(now, false)
 	s.demand()
+	s.publishPeople(now)
+}
+
+func (s *space) publishPeople(now time.Time) {
+	// Background subscribers need only a count. Avoid constructing and
+	// sorting full profiles unless someone views this room or is in voice.
+	listeners := s.listeners()
+	full := false
+	for _, p := range listeners {
+		if p.parent == nil || p.visibleRoom || p.voice {
+			full = true
+			break
+		}
+	}
+	statusFor := func(count int) []byte {
+		return s.scoped(wire(M{"op": "status", "chatName": s.db.Policy.ChatName, "voiceName": s.db.Policy.VoiceName, "name": s.db.Name, "online": count}))
+	}
+	if !full {
+		if len(listeners) == 0 {
+			return
+		}
+		count := 0
+		for id, p := range s.online {
+			if !s.db.Users[id].Banned && (!s.unified || id != *admin || p.voice) {
+				count++
+			}
+		}
+		status := statusFor(count)
+		for _, p := range listeners {
+			p.enqueue(status)
+		}
+		return
+	}
 	list := []M{}
 	away := []M{}
 	banned := []string{}
@@ -55,17 +88,24 @@ func (s *space) presence() {
 	})
 	sort.Strings(banned)
 	packet := wire(M{"op": "people", "chatName": s.db.Policy.ChatName, "voiceName": s.db.Policy.VoiceName, "stats": s.callSnapshot(now), "video": s.videoConfig(), "mode": s.mode(), "list": list, "offlineMembers": away, "name": s.db.Name, "closed": s.db.Closed})
-	var status []byte
-	for _, a := range s.listeners() {
+	var status, scoped []byte
+	for _, a := range listeners {
 		id := a.id
 		if a.parent != nil && !a.visibleRoom && !a.voice {
 			if status == nil {
-				status = wire(M{"op": "status", "chatName": s.db.Policy.ChatName, "voiceName": s.db.Policy.VoiceName, "name": s.db.Name, "online": len(list)})
+				status = statusFor(len(list))
 			}
-			a.send(status)
+			a.enqueue(status)
 			continue
 		}
-		a.send(packet)
+		if a.parent == nil {
+			a.enqueue(packet)
+		} else {
+			if scoped == nil {
+				scoped = s.scoped(packet)
+			}
+			a.enqueue(scoped)
+		}
 		a.send(wire(M{"op": "limits", "items": s.limitView(id), "now": time.Now().UnixMilli()}))
 		if !a.browser && s.isAdmin(id) {
 			a.send(wire(M{"op": "bans", "list": banned}))

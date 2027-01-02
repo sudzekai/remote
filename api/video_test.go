@@ -132,7 +132,7 @@ func TestVoiceSurvivesWorkspaceSwitch(t *testing.T) {
 		p := &peer{id: id, space: h.root, sid: tokenID(pair.Access), out: make(chan []byte, 1024), children: map[string]*peer{}}
 		p.until.Store(h.root.db.Users[id].Grants[p.sid].Until)
 		h.root.attach(p)
-		h.directory(p)
+		h.subscribeRooms(p)
 		devices = append(devices, p)
 		child := p.children[a.id]
 		child.voice = true

@@ -163,7 +163,7 @@ func (s *space) clean(l storageLimits, ids []string, now time.Time) string {
 	}
 	return "Хранилище обновлено"
 }
-func (h *catalog) expire() {
+func (h *catalog) expire(stop <-chan struct{}) {
 	for {
 		h.mu.RLock()
 		for _, s := range h.rooms {
@@ -176,11 +176,15 @@ func (h *catalog) expire() {
 			s.mu.Unlock()
 		}
 		h.mu.RUnlock()
-		time.Sleep(time.Hour)
+		select {
+		case <-stop:
+			return
+		case <-time.After(time.Hour):
+		}
 	}
 }
 
-// Fill digests once for legacy attachments, before accepting connections.
+// Verify stored files and fill missing digests before accepting connections.
 func (s *space) indexFiles() {
 	if files, e := os.ReadDir(s.root + "files"); e == nil {
 		for _, f := range files {

@@ -109,7 +109,7 @@ func TestUnifiedAccess(t *testing.T) {
 		p := &peer{id: id, space: h.root, sid: tokenID(pair.Access), out: make(chan []byte, 512), children: map[string]*peer{}}
 		p.until.Store(h.root.db.Users[id].Grants[p.sid].Until)
 		h.root.attach(p)
-		h.directory(p)
+		h.subscribeRooms(p)
 		return p
 	}
 	first, second, owner := login("user"), login("user"), login("admin")
@@ -226,7 +226,7 @@ func TestLargeDirectory(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		p := &peer{id: fmt.Sprintf("user%03d", i), children: map[string]*peer{}}
 		view := h.directory(p)
-		if len(view["rooms"].([]M)) != 100 || strings.Contains(string(wire(view)), "history-only") {
+		if len(p.children) != 0 || len(view["rooms"].([]M)) != 100 || strings.Contains(string(wire(view)), "history-only") {
 			t.Fatal("directory")
 		}
 	}

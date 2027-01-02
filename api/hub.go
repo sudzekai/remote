@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -100,6 +99,15 @@ func (s *space) summary(login string) M {
 	}
 	return M{"id": s.id, "color": s.db.Policy.Color, "name": s.db.Name, "chatName": s.db.Policy.ChatName, "voiceName": s.db.Policy.VoiceName, "admin": s.isAdmin(login), "unread": unread, "mentions": mentions, "mutedUntil": u.MutedUntil, "alerts": u.Alerts, "channelAlerts": u.ChannelAlerts}
 }
+func (h *catalog) subscribeRooms(p *peer) {
+	for _, s := range h.rooms {
+		s.mu.Lock()
+		if s.eligible(p.id) {
+			s.subscribe(p)
+		}
+		s.mu.Unlock()
+	}
+}
 func (h *catalog) directory(p *peer) M {
 	rooms, public := []M{}, []M{}
 	u := h.root.db.Users[p.id]
@@ -110,7 +118,6 @@ func (h *catalog) directory(p *peer) M {
 		messages += m.Messages
 		voice += s.voiceTotal(p.id, time.Now())
 		if s.eligible(p.id) {
-			s.subscribe(p)
 			rooms = append(rooms, s.summary(p.id))
 		} else if !m.Banned && s.mode() == "open" {
 			public = append(public, M{"id": s.id, "name": s.db.Name})
@@ -160,6 +167,7 @@ func (h *catalog) connectAPI(p *peer, scan roomReader, pair tokenPair) {
 			}
 		}
 	}()
+	h.subscribeRooms(p)
 	greeting := h.directory(p)
 	greeting["op"] = "welcome"
 	greeting["serverId"] = rootID
@@ -176,7 +184,7 @@ func (h *catalog) connectAPI(p *peer, scan roomReader, pair tokenPair) {
 		if child.iconPreview != "" {
 			child.send(wire(M{"op": "roomIcon", "icon": child.iconPreview}))
 		}
-		child.presence()
+		child.publishPeople(time.Now())
 		child.mu.Unlock()
 	}
 	r.mu.Unlock()
@@ -239,7 +247,6 @@ func (h *catalog) filePeer(t, id string) *peer {
 }
 func (p *peer) snapshot(q request) {
 	s := p.space
-	p.parent.viewing = s.id
 	p.visibleRoom = true
 	page := historyPage(s.db.History, request{Since: q.Since})
 	page["op"] = "snapshot"
@@ -251,13 +258,13 @@ func (p *peer) snapshot(q request) {
 	if s.iconPreview != "" {
 		p.send(wire(M{"op": "roomIcon", "icon": s.iconPreview}))
 	}
-	s.presence()
+	s.publishPeople(time.Now())
 	for login, u := range s.db.Users {
 		if u.Left || u.Banned {
 			continue
 		}
-		if _, e := os.Stat("accounts/avatars/" + login + ".jpg"); e == nil {
-			p.send(s.imageEvent(login, "avatar"))
+		if event := s.cachedAvatar(login); event != nil {
+			p.enqueue(event)
 		}
 	}
 }
@@ -271,9 +278,17 @@ func (h *catalog) route(p *peer, q request, data []byte) bool {
 	}
 	r := h.root
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			r.mu.Unlock()
+		}
+	}()
 	if !p.validGrant() || p.until.Load() == 0 || r.db.Users[p.id].Banned {
 		return false
+	}
+	if p.browser && !q.allowBrowser() {
+		return true
 	}
 	if p.sessionAction(q) {
 		for other := range r.clients {
@@ -312,7 +327,9 @@ func (h *catalog) route(p *peer, q request, data []byte) bool {
 			p.result(q.Op, "Профиль Создателя защищён", false)
 			return true
 		}
-		p.handle(data)
+		if len(data) <= 270000 {
+			p.handleRequest(q)
+		}
 		u := r.db.Users[p.id]
 		for device := range r.clients {
 			if device.id != p.id {
@@ -372,16 +389,25 @@ func (h *catalog) route(p *peer, q request, data []byte) bool {
 			}
 		}
 	}
+	// The device read loop serializes commands. Only voice admission needs
+	// both account grants and the room. Never reacquire root under a room.
+	var previous *peer
 	if q.Op == "view" {
-		if old := p.children[p.viewing]; old != nil && old != c {
-			old.mu.Lock()
-			old.visibleRoom = false
-			old.mu.Unlock()
-		}
+		previous = p.children[p.viewing]
+		p.viewing = c.space.id
+	}
+	if q.Op != "voice" {
+		r.mu.Unlock()
+		locked = false
+	}
+	if previous != nil && previous != c {
+		previous.mu.Lock()
+		previous.visibleRoom = false
+		previous.mu.Unlock()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.eligible(p.id) || !c.attached() {
+	if !c.validGrant() || !c.eligible(p.id) || !c.attached() {
 		return true
 	}
 	switch q.Op {
@@ -425,7 +451,7 @@ func (h *catalog) route(p *peer, q request, data []byte) bool {
 		s.db.Name = name
 		s.db.Policy.Color = q.Color
 		s.db.Policy.BannerColor = q.BannerColor
-		if s.save() != nil {
+		if s.saveSettings("") != nil {
 			s.db.Name = old
 			s.db.Policy = policy
 			p.result(q.Op, "Ошибка записи", false)
@@ -447,9 +473,13 @@ func (h *catalog) route(p *peer, q request, data []byte) bool {
 		if q.Value && !c.browser {
 			c.online[c.id] = c
 		}
-		c.handle(data)
+		if len(data) <= 270000 {
+			c.handleRequest(q)
+		}
 	case "getBanner", "typing", "boxes", "rtc", "stillDone", "watch", "chat", "limit", "mute", "deaf", "camera", "share", "deleteMessage":
-		c.handle(data)
+		if len(data) <= 270000 {
+			c.handleRequest(q)
+		}
 	default:
 		p.result(q.Op, "Неизвестная команда", false)
 	}

@@ -27,9 +27,8 @@ func signedVoice(t *testing.T, s *space, id string) []byte {
 	return g.Announcement()
 }
 func TestRoom(t *testing.T) {
-	s := testSpace(t)
-	h := testCatalog(s)
-	s.db = state{Name: "Room", Users: map[string]account{}}
+	h := unifiedFixture(t)
+	s := h.resolve("")
 	var handlers sync.WaitGroup
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handlers.Add(1)
@@ -53,11 +52,15 @@ func TestRoom(t *testing.T) {
 		if _, e = http.ReadResponse(r, nil); e != nil {
 			t.Fatal(e)
 		}
-		c.Write(wire(M{"op": "register", "login": id, "name": name, "password": "test-only-password"}))
+		if name != "" {
+			c.Write(wire(M{"op": "register", "login": id, "name": name, "password": "test-only-password"}))
+		} else {
+			c.Write(wire(M{"op": "login", "login": id, "password": "previous"}))
+		}
 		return client{c, r}
 	}
 	expect := func(c client, op string) M {
-		for i := 0; i < 20; i++ {
+		for i := 0; i < 64; i++ {
 			b, e := c.r.ReadBytes('\n')
 			if e != nil {
 				t.Fatalf("%s: %v", op, e)
@@ -74,65 +77,65 @@ func TestRoom(t *testing.T) {
 		t.Fatalf("missing %s", op)
 		return nil
 	}
-	a := connect(*admin, "Owner")
+	a := connect(*admin, "")
 	defer a.Close()
-	if welcome := expect(a, "welcome"); welcome["admin"] != true || welcome["tokens"] == nil || welcome["fileToken"] != nil {
+	if welcome := expect(a, "welcome"); welcome["creator"] != true || welcome["tokens"] == nil || welcome["fileToken"] != nil {
 		t.Fatal("role")
 	}
-	b := connect("guest", "Guest")
+	a.Write(wire(M{"op": "view", "serverId": s.id}))
+	expect(a, "snapshot")
+	b := connect("user", "")
 	defer b.Close()
 	expect(b, "welcome")
+	b.Write(wire(M{"op": "view", "serverId": s.id}))
 	members := expect(b, "people")
-	if len(members["list"].([]any)) != 2 || len(members["offlineMembers"].([]any)) != 0 {
+	if len(members["list"].([]any)) != 1 || len(members["offlineMembers"].([]any)) != 1 {
 		t.Fatal("online membership")
 	}
-	dup := connect("guest2", "guest")
+	dup := connect("guest2", "user")
 	defer dup.Close()
 	expect(dup, "error")
-	fmt.Fprintln(b, `{"op":"rename","name":"Invalid"}`)
-	b.Write(wire(M{"op": "voice", "value": true, "public": signedVoice(t, s, "guest"), "session": "guest"}))
+	b.Write(wire(M{"op": "rename", "serverId": s.id, "name": "Invalid"}))
+	b.Write(wire(M{"serverId": s.id, "op": "voice", "value": true, "public": signedVoice(t, s, "user"), "session": "guest"}))
 	voiceState := expect(b, "people")
-	if len(voiceState["list"].([]any)) != 2 || len(voiceState["offlineMembers"].([]any)) != 0 || voiceState["list"].([]any)[0].(map[string]any)["voice"] != true {
+	if len(voiceState["list"].([]any)) != 1 || len(voiceState["offlineMembers"].([]any)) != 1 || voiceState["list"].([]any)[0].(map[string]any)["voice"] != true {
 		t.Fatal("voice membership")
 	}
 	if voiceState["name"] != "Room" {
 		t.Fatal("role bypass")
 	}
-	a.Write(wire(M{"op": "voice", "value": true, "public": signedVoice(t, s, *admin), "session": "owner"}))
-	fmt.Fprintln(a, `{"op":"share","value":true}`)
+	a.Write(wire(M{"serverId": s.id, "op": "voice", "value": true, "public": signedVoice(t, s, *admin), "session": "owner"}))
+	a.Write(wire(M{"op": "share", "serverId": s.id, "value": true}))
 	expect(b, "people")
 	expect(b, "people")
-	b.Write(wire(M{"op": "watch", "live": []string{"V" + *admin}}))
+	b.Write(wire(M{"serverId": s.id, "op": "watch", "live": []string{"V" + *admin}}))
 	expect(b, "watching")
-	fmt.Fprint(a, "VKHAAAAAWdCwB7aAoC/5cBEAAADAAQAAAMAyDxYuoAAAAABaM4PyAAAAAFlqg==\nSAAAA\nAAAAA\n")
-	fmt.Fprintln(b, `{"op":"chat","text":"Hello"}`)
+	if expect(a, "demand")["screen"] != true {
+		t.Fatal("missing screen subscription")
+	}
+	b.Write(wire(M{"op": "chat", "serverId": s.id, "text": "Hello"}))
 	original := expect(a, "chat")
 	if original["text"] != "Hello" {
 		t.Fatal("chat")
 	}
-	a.Write(wire(M{"op": "chat", "text": "Reply", "reply": original["mid"]}))
+	a.Write(wire(M{"serverId": s.id, "op": "chat", "text": "Reply", "reply": original["mid"]}))
 	if result := expect(a, "chat"); result["reply"] == nil || result["reply"] != original["mid"] {
 		t.Fatal("missing reply")
 	}
-	a.Write(wire(M{"op": "chat", "text": "Gone", "reply": "unknown"}))
+	a.Write(wire(M{"serverId": s.id, "op": "chat", "text": "Gone", "reply": "unknown"}))
 	if expect(a, "chat")["reply"] != nil {
 		t.Fatal("invalid reply")
 	}
-	fmt.Fprintln(a, `{"op":"ban","target":"guest"}`)
-	for {
-		if _, err := b.r.ReadByte(); err != nil {
-			if n, ok := err.(net.Error); ok && n.Timeout() {
-				t.Fatal("ban expired")
-			}
-			break
-		}
-	}
+	a.Write(wire(M{"op": "ban", "serverId": s.id, "target": "user"}))
+	expect(b, "revoked")
+	b.Write(wire(M{"op": "ping"}))
+	expect(b, "pong")
 	for i := 0; i < 8; i++ {
 		state := expect(a, "people")
-		if len(state["list"].([]any)) == 1 {
+		if len(state["list"].([]any)) == 1 && state["list"].([]any)[0].(M)["id"] == *admin {
 			_, hasOffline := state["offline"]
 			_, hasStream := state["stream"]
-			if hasOffline || hasStream || len(state["offlineMembers"].([]any)) != 0 {
+			if hasOffline || hasStream || len(state["offlineMembers"].([]any)) != 1 {
 				t.Fatal("banned member visible")
 			}
 			return

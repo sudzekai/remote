@@ -26,6 +26,10 @@ func historyPage(history []M, q request) M {
 			if sender != "" && !strings.EqualFold(id, sender) && !strings.EqualFold(name, sender) {
 				continue
 			}
+			if len(words) == 0 {
+				rows = append(rows, m)
+				continue
+			}
 			text, _ := m["text"].(string)
 			for _, f := range entries(m) {
 				filename, _ := f["filename"].(string)
@@ -44,10 +48,14 @@ func historyPage(history []M, q request) M {
 			}
 		}
 	}
-	index := map[string]int{}
-	for i, m := range rows {
-		if id, _ := m["mid"].(string); id != "" {
-			index[id] = i
+	// Only the requested cursors matter. The common tail page reads no IDs.
+	var index map[string]int
+	if q.Before != "" || q.After != "" || q.Around != "" || q.Since != "" {
+		index = make(map[string]int, 4)
+		for i, m := range rows {
+			if id, _ := m["mid"].(string); id != "" && (id == q.Before || id == q.After || id == q.Around || id == q.Since) {
+				index[id] = i
+			}
 		}
 	}
 	end := len(rows)

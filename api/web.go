@@ -24,10 +24,6 @@ type webSocket struct {
 	data []byte
 }
 
-func (c *webSocket) replaced() {
-	c.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "Another session"), time.Now().Add(150*time.Millisecond))
-	c.Close()
-}
 func (c *webSocket) Scan() bool {
 	kind, data, err := c.ws.ReadMessage()
 	if err != nil || kind != websocket.TextMessage {
@@ -228,6 +224,10 @@ func (h *catalog) webRoutes(mux *http.ServeMux) {
 		ws.SetReadLimit(270000)
 		c := &webSocket{Conn: ws.UnderlyingConn(), ws: ws}
 		defer c.Close()
+		if !h.upgrades.add(c) {
+			return
+		}
+		defer h.upgrades.done(c)
 		h.joinRoom(c, c, room, request{Op: "resume", Login: login, Access: access, Automatic: r.URL.Query().Get("auto") == "1"}, "", true)
 	})
 }

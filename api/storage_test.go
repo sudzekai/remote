@@ -179,12 +179,7 @@ func TestMigration(t *testing.T) {
 }
 
 func TestIndependentAdmin(t *testing.T) {
-	fixture(t)
-	h, e := openStore("sqlite", "test.db")
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer h.sql.Close()
+	h := unifiedFixture(t)
 	var running sync.WaitGroup
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		running.Add(1)
@@ -214,13 +209,13 @@ func TestIndependentAdmin(t *testing.T) {
 		return c
 	}
 	connect("adminLogin", "user", "error").Close()
-	client := connect("login", *admin, "welcome")
+	client := connect("login", "user", "welcome")
 	defer client.Close()
 	panel := connect("adminLogin", *admin, "catalog")
 	defer panel.Close()
 	panel.Write(wire(M{"op": "list", "server": "legacy"}))
 	var res struct{ Rooms []struct{ Online int } }
-	if json.NewDecoder(panel).Decode(&res) != nil || len(res.Rooms) != 1 || res.Rooms[0].Online != 1 {
+	if json.NewDecoder(panel).Decode(&res) != nil || len(res.Rooms) != 2 || res.Rooms[0].Online+res.Rooms[1].Online != 1 {
 		t.Fatal("client displaced")
 	}
 	for _, op := range []string{"metrics", "logs"} {

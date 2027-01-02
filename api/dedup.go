@@ -42,6 +42,7 @@ func linkCopy(src, dst string) bool {
 func (s *space) compactFiles() {
 	dir := s.root + "files/"
 	sources := map[string]string{}
+	verified := map[string]os.FileInfo{}
 	changed := false
 	for _, m := range s.db.History {
 		for _, a := range entries(m) {
@@ -52,6 +53,11 @@ func (s *space) compactFiles() {
 			path := dir + id
 			st, e := os.Lstat(path)
 			if e != nil || !st.Mode().IsRegular() {
+				continue
+			}
+			// Reuse a digest only for the same file already read during this pass.
+			old, _ := a["digest"].(string)
+			if info := verified[old]; info != nil && os.SameFile(info, st) && info.Size() == st.Size() && info.ModTime() == st.ModTime() && number(a["size"]) == st.Size() {
 				continue
 			}
 			digest, n, e := digestPath(path)
@@ -73,6 +79,7 @@ func (s *space) compactFiles() {
 				linkCopy(prev, path)
 			} else {
 				sources[digest] = path
+				verified[digest] = st
 			}
 		}
 	}
@@ -92,6 +99,7 @@ func (s *space) shareFiles(files []M) {
 			}
 		}
 	}
+	checked := map[string]bool{}
 	for _, a := range files {
 		path := dir + a["file"].(string)
 		digest, _ := a["digest"].(string)
@@ -99,9 +107,14 @@ func (s *space) shareFiles(files []M) {
 			continue
 		}
 		if prev := known[digest]; prev != "" {
-			if got, _, e := digestPath(prev); e == nil && got == digest {
-				linkCopy(prev, path)
+			if !checked[prev] {
+				got, _, err := digestPath(prev)
+				if err != nil || got != digest {
+					continue
+				}
+				checked[prev] = true
 			}
+			linkCopy(prev, path)
 		} else {
 			known[digest] = path
 		}
