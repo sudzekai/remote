@@ -19,6 +19,7 @@ import (
 //go:embed public.key
 var public string
 
+const armBundle = "Remote-Linux-arm64.tar.gz"
 const bundle = "Remote-Windows-x64.zip"
 
 var semver = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
@@ -37,12 +38,23 @@ func newer(a, b string) bool {
 	return false
 }
 
-type Release struct {
-	Notes     string `json:"notes"`
-	Version   string `json:"version"`
+type LinuxArchive struct {
 	Size      int64  `json:"size"`
 	Hash      string `json:"sha256"`
 	Signature string `json:"signature"`
+}
+
+func (a LinuxArchive) message(version string) []byte {
+	return []byte(fmt.Sprintf("Remote/linux-arm64/v1\n%s\n%d\n%s", version, a.Size, a.Hash))
+}
+
+type Release struct {
+	Linux     *LinuxArchive `json:"linuxArm64,omitempty"`
+	Notes     string        `json:"notes"`
+	Version   string        `json:"version"`
+	Size      int64         `json:"size"`
+	Hash      string        `json:"sha256"`
+	Signature string        `json:"signature"`
 }
 
 func (r Release) message() []byte {
@@ -58,6 +70,18 @@ func decode(data []byte) (Release, error) {
 	}
 	return r, nil
 }
+func (r Release) checkLinux(path string) error {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(public))
+	if err != nil || len(key) != ed25519.PublicKeySize || r.Linux == nil || r.Linux.Size <= 0 || !semver.MatchString(r.Version) {
+		return errors.New("missing or invalid Linux manifest")
+	}
+	sig, err := base64.StdEncoding.DecodeString(r.Linux.Signature)
+	if err != nil || !ed25519.Verify(key, r.Linux.message(r.Version), sig) {
+		return errors.New("invalid Linux signature")
+	}
+	return (Release{Size: r.Linux.Size, Hash: r.Linux.Hash}).check(path)
+}
+
 func (r Release) check(path string) error {
 	actual, err := digest(path)
 	if err != nil {

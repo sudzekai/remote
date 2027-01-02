@@ -33,6 +33,18 @@ func main() {
 		must(os.WriteFile("public.key", []byte(base64.StdEncoding.EncodeToString(pub)), 0644))
 		return
 	}
+	if len(a) == 5 && a[1] == "check-linux" {
+		data, err := os.ReadFile(a[3])
+		must(err)
+		r, err := decode(data)
+		must(err)
+		if r.Version != a[2] {
+			log.Fatal("unexpected version")
+		}
+		must(r.checkLinux(a[4]))
+		log.Print("Linux ARM64 verified ", r.Version)
+		return
+	}
 	if len(a) == 5 && a[1] == "sign" {
 		key, err := os.ReadFile(a[2])
 		must(err)
@@ -42,6 +54,10 @@ func main() {
 		r, err := digest(filepath.Join(a[4], bundle))
 		must(err)
 		r.Version = a[3]
+		arm, err := digest(filepath.Join(a[4], armBundle))
+		must(err)
+		r.Linux = &LinuxArchive{Size: arm.Size, Hash: arm.Hash}
+		r.Linux.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, r.Linux.message(r.Version)))
 		notes, err := os.ReadFile("../CHANGELOG.md")
 		must(err)
 		r.Notes = strings.TrimSpace(strings.SplitN(strings.ReplaceAll(string(notes), "\r\n", "\n"), "\n## ", 2)[0])
@@ -51,10 +67,11 @@ func main() {
 		r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, r.message()))
 		data, err := json.MarshalIndent(r, "", "  ")
 		must(err)
+		must(r.checkLinux(filepath.Join(a[4], armBundle)))
 		_, err = decode(data)
 		must(err)
 		must(os.WriteFile(filepath.Join(a[4], "latest.json"), data, 0644))
 		return
 	}
-	log.Fatal("sign KEY VERSION DIR | keygen KEY")
+	log.Fatal("sign KEY VERSION DIR | check-linux VERSION MANIFEST ARCHIVE | keygen KEY")
 }

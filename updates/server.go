@@ -22,7 +22,6 @@ import (
 //go:embed site/*
 var assets embed.FS
 
-const armBundle = "Remote-Linux-arm64.tar.gz"
 const api = "/api/updates/v1/"
 
 type download struct {
@@ -115,9 +114,8 @@ func serveUpdates(root, version string) (http.Handler, error) {
 	if e = manifest.check(filepath.Join(dir, bundle)); e != nil {
 		return nil, e
 	}
-	arm, e := digest(filepath.Join(dir, armBundle))
-	if e != nil || arm.Size == 0 {
-		return nil, errors.New("server archive missing")
+	if e = manifest.checkLinux(filepath.Join(dir, armBundle)); e != nil {
+		return nil, e
 	}
 	notes, e := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
 	if e != nil {
@@ -146,7 +144,7 @@ func serveUpdates(root, version string) (http.Handler, error) {
 		return nil, e
 	}
 	var html bytes.Buffer
-	if e = tmpl.Execute(&html, pageData{version, sizeMB(manifest.Size), sizeMB(arm.Size), history}); e != nil {
+	if e = tmpl.Execute(&html, pageData{version, sizeMB(manifest.Size), sizeMB(manifest.Linux.Size), history}); e != nil {
 		return nil, e
 	}
 	versions, e := json.Marshal(history)

@@ -50,6 +50,12 @@ func TestSite(t *testing.T) {
 		t.Fatal(e)
 	}
 	signed.Version = v
+	arm, err := digest(filepath.Join(dir, armBundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.Linux = &LinuxArchive{Size: arm.Size, Hash: arm.Hash}
+	signed.Linux.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed.Linux.message(v)))
 	signed.Notes = "## " + v + "\n\n- <img src=x>"
 	write("CHANGELOG.md", signed.Notes+"\n\n## 1.0.0\n- start")
 	signed.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed.message()))
@@ -97,6 +103,21 @@ func TestSite(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("POST", api+"latest", nil))
 	if w.Code != 405 {
 		t.Fatal("unexpected write endpoint")
+	}
+	write(armBundle, "other")
+	if _, e := serveUpdates(root, v); e == nil {
+		t.Fatal("modified Linux archive")
+	}
+	write(armBundle, "linux")
+	wrong := signed
+	wrong.Version = "2.7.6"
+	if wrong.checkLinux(filepath.Join(dir, armBundle)) == nil {
+		t.Fatal("wrong Linux version")
+	}
+	wrong = signed
+	wrong.Linux = nil
+	if wrong.checkLinux(filepath.Join(dir, armBundle)) == nil {
+		t.Fatal("unsigned Linux archive")
 	}
 	write(bundle, "modified")
 	if _, e := serveUpdates(root, v); e == nil {

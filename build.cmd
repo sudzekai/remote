@@ -5,7 +5,7 @@ cd /d "%~dp0"
 if not defined QTROOT set QTROOT=C:\Langs\Qt
 if not defined QTVER set QTVER=6.12.1
 if not defined DEPS set DEPS=%CD%\..\..\work\deps\x64-windows
-if not defined BUILD set BUILD=%CD%\..\..\work\native
+if not defined BUILD set BUILD=%CD%\..\..\work\voice
 if not defined VSDEV set VSDEV=C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat
 call "%VSDEV%" -arch=x64 -host_arch=x64 || exit /b 1
 set PATH=%QTROOT%\Tools\CMake_64\bin;%QTROOT%\Tools\Ninja;%QTROOT%\%QTVER%\msvc2022_64\bin;%PATH%
