@@ -23,7 +23,11 @@ void Bridge::read() {
         if(!line.startsWith('{'))continue;
         auto obj=QJsonDocument::fromJson(line).object();
         auto op=obj["op"].toString();
-        if(obj.contains("storage"))fileLimit=qint64(obj["storage"].toObject()["MaxMB"].toInt(100))<<20;
+        if(obj.contains("storage")){
+            const auto room=obj.value("serverId").toString();
+            const auto mb=obj.value("storage").toObject().value("MaxMB").toInt();
+            if(!room.isEmpty()&&mb>0&&mb<=1024)transfers.limits[room]=qint64(mb)<<20;
+        }
         if(op=="error"){
             if(obj["expired"].toBool()&&!refreshToken.isEmpty()){
                 accounts.remove("tokens/"+(currentKey.isEmpty()?pendingKey:currentKey));accounts.sync();

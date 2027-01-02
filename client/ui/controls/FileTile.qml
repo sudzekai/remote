@@ -7,7 +7,8 @@ Rectangle {
     id:tile;required property var file
     property var gallery:[]
     property int place:0
-    readonly property var job:transfers[file.file]||({})
+    DownloadState {id:download;file:tile.file}
+    readonly property var job:download.job
     readonly property bool missing:!!file.removed||job.state==="removed"
     readonly property bool ready:job.state==="ready"
     readonly property bool visual:media(file)&&!missing

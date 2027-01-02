@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <QImage>
 #include "posters.h"
+#include "transfers.h"
 #include <QDateTime>
 #include <QTemporaryDir>
 #include <QCryptographicHash>
@@ -46,31 +47,16 @@ class Bridge : public QObject {
     QNetworkAccessManager net;
     QTemporaryDir scratch;
     QThreadPool preparation;
-    struct Transfer {
-        QString server;
-        QString id,key,path,name,kind,state="queued",error,digest;
-        bool original=false,down=false;
-        qint64 size=0,done=0;
-        QPointer<QNetworkReply> reply;
-        std::unique_ptr<QFile> sink;
-        QString partial;
-        qint64 stamp=0;
-        bool probe=false;
-        int retries=0;
-        QElapsedTimer lastUpdate;
-        QCryptographicHash hash{QCryptographicHash::Sha256};
-        QVariantMap data()const{
-            return {{"id",id},{"key",key},{"name",name},{"kind",kind},{"state",state},{"error",error},
-                {"original",original},{"size",size},{"done",done},{"url",!path.isEmpty()&&(!down||state=="ready")?QUrl::fromLocalFile(path).toString():QString()}};
-        }
-    };
-    using Job=std::shared_ptr<Transfer>;
-    QList<Job> drafts,downloads;
-    qint64 fileLimit=100LL<<20;
+    QThreadPool disk;
+    TransferQueue transfers;
+    using Transfer=TransferQueue::Transfer;
+    using Job=TransferQueue::Job;
+    Job downloadJob(const QVariantMap &file);
+    void processPart(Job job,bool resume);
     static QString uuid();
     static QString destination();
     QNetworkRequest request(QString id,QString server);
-    void changed(Job j={});
+    void changed(Job j={},bool persist=true);
     void fail(Job j,QString e);
     void stopJob(Job j,bool discard);
     void resetTransfers();
@@ -173,6 +159,7 @@ public:
     Q_INVOKABLE void draftAction(QString id,QString action);
     Q_INVOKABLE void batchResult(bool ok);
     Q_INVOKABLE QVariantList messageFiles(QVariantMap message);
+    Q_INVOKABLE QVariantMap downloadStatus(QVariantMap file);
     Q_INVOKABLE void fetchFile(QVariantMap f,QString action);
     Q_INVOKABLE void openDownloads();
     Q_INVOKABLE void previewCue(int event);

@@ -606,7 +606,6 @@ ApplicationWindow {
     property int attachmentLimit:100
     property bool searching:false
     property var drafts:[]
-    property var transfers:({})
     property bool sending:false
     readonly property bool canPost:!sending&&!textLocked&&drafts.every(f=>f.state==="ready")
     function bytes(n){return (n>=1048576?(n/1048576).toFixed(1)+" МБ":Math.ceil(n/1024)+" КБ").replace(".",",")}
@@ -844,7 +843,6 @@ ApplicationWindow {
             if(index===1)toggleDeaf()
         }
         function onDraftsChanged(items){drafts=items}
-        function onDownloadChanged(id,item){transfers=Object.assign({},transfers,{[id]:item})}
         function onLatency(ms){ping=ms}
         function onSnapshot(key,image,blur){if(feeds.includes(key)){let map=Object.assign({},shots);map[key]={image:image,blur:blur};shots=map}}
         function onNote(text){notice=text}
@@ -872,7 +870,7 @@ ApplicationWindow {
             mini.close();mini.cover="";callStats={};sentCounts={};liveSeconds=0;busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
             limits={};issuedCode="";moderationInfo=""
             limitDialog.close();deleteDialog.close();registration="open"
-            mediaMenu.close();transfers={};sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
+            mediaMenu.close();sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
         }
         function onEventData(m) {
             if(routeEvent(m))return

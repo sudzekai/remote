@@ -1,7 +1,7 @@
 #include "bridge.h"
 #include "crashes.h"
 
-Bridge::~Bridge() {preparation.waitForDone();cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
+Bridge::~Bridge() {disk.waitForDone();preparation.waitForDone();cancelPreviews();previews.waitForDone();rtc.stop();keepAwake(false);}
 
 qint64 Bridge::monotonicMs() const { return GetTickCount64(); }
 
@@ -33,6 +33,7 @@ Bridge::Bridge(Tray &controller, const QString &dataDir)
         std::erase_if(remoteVideo,[](const auto &entry){return entry.second->idle();});
     });
     preparation.setMaxThreadCount(1);
+    disk.setMaxThreadCount(1);
     previews.setMaxThreadCount(2);
     auto screensChanged=[this]{emit displaysChanged();};
     connect(qGuiApp,&QGuiApplication::screenAdded,this,screensChanged);

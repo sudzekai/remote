@@ -124,9 +124,82 @@ static bool reconnectTest(Bridge &bridge,int port){
     return wait([&]{return offline;})&&!bridge.stored(address,{},"user",ClientRules::accountScope(room,{}));
 }
 
+static int testRoomTransfer(){
+    QTemporaryDir tmp;
+    if(!tmp.isValid())return 2;
+    QFile cert(qEnvironmentVariable("REMOTE_TEST_CERT"));
+    if(!cert.open(QIODevice::ReadOnly))return 3;
+    auto config=QSslConfiguration::defaultConfiguration();
+    config.addCaCertificate(QSslCertificate(cert.readAll(),QSsl::Der));
+    QSslConfiguration::setDefaultConfiguration(config);
+    Tray tray;
+    Bridge bridge(tray,tmp.path());
+    QString current,other;
+    QVariantMap transfer;
+    int seen=0;
+    QObject scope;
+    QObject::connect(&bridge,&Bridge::draftsChanged,&scope,[&](QVariantList jobs){
+        transfer=jobs.empty()?QVariantMap{}:jobs.first().toMap();
+    });
+    QObject::connect(&bridge,&Bridge::eventData,&scope,[&](QVariantMap m){
+        if(m["op"]=="welcome"){
+            for(auto item:m["rooms"].toList()){
+                auto id=item.toMap()["id"].toString();
+                if(id!="legacy")other=id;
+            }
+            bridge.send({{"op","view"},{"serverId","legacy"}});
+        }
+        if(m["op"]=="snapshot"){
+            current=m["serverId"].toString();
+            ++seen;
+            qInfo()<<"view"<<seen<<"MaxMB"<<m["storage"].toMap()["MaxMB"].toInt();
+        }
+    });
+    QObject::connect(&bridge,&Bridge::note,&scope,[](QString text){qInfo()<<"note"<<text;});
+    auto wait=[](auto ready){
+        QElapsedTimer t;t.start();
+        while(!ready()&&t.elapsed()<6000)QCoreApplication::processEvents(QEventLoop::AllEvents,10);
+        return ready();
+    };
+    bridge.login("127.0.0.1:"+qEnvironmentVariable("REMOTE_TEST_PORT"),{},{{"op","login"},{"login","admin"},{"password","previous"}},false);
+    if(!wait([&]{return seen==1&&!other.isEmpty();}))return 4;
+    QFile f(tmp.filePath("local-test.bin"));
+    if(!f.open(QIODevice::WriteOnly)||f.write(QByteArray(4200100,'x'))!=4200100)return 5;
+    f.close();
+    bridge.attachUrls({QUrl::fromLocalFile(f.fileName())});
+    if(!wait([&]{return transfer["done"].toLongLong()>=2097152;}))return 6;
+    auto id=transfer["id"].toString();
+    bridge.draftAction(id,"pause");
+    if(transfer["state"]!="paused")return 7;
+    qInfo()<<"paused at"<<transfer["done"].toLongLong();
+    bridge.draftAction(id,"resume");
+    if(!wait([&]{return transfer["state"]=="active";}))return 8;
+    bridge.send({{"op","view"},{"serverId",other}});
+    if(!wait([&]{return seen==2&&current==other;}))return 9;
+    QEventLoop loop;QTimer::singleShot(1500,&loop,&QEventLoop::quit);loop.exec();
+    bridge.send({{"op","view"},{"serverId","legacy"}});
+    if(!wait([&]{return seen==3&&current=="legacy";}))return 10;
+    if(!wait([&]{return transfer["state"]=="ready"||transfer["state"]=="error";}))return 11;
+    auto state=transfer["state"].toString();
+    qInfo()<<"result"<<state<<transfer["done"].toLongLong()<<transfer["error"].toString();
+    bridge.closeRoom({});
+    return state=="ready"?0:12;
+}
+
 int main(int argc, char **argv) {
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     QGuiApplication app(argc,argv);
+    if(argc==2&&QString::fromLocal8Bit(argv[1])=="--transfer")return testRoomTransfer();
+    TransferQueue queue;
+    for(int i=0;i<2000;++i){
+        auto job=std::make_shared<TransferQueue::Transfer>();
+        job->id=QString::number(i);job->server="room";job->down=true;job->state="ready";
+        queue.downloads.append(job);
+        queue.complete(job);
+    }
+    if(!queue.downloads.isEmpty()||queue.recent.size()!=128||!queue.recent.contains("room/1999"))return 1;
+    queue.clear();
+    if(!queue.recent.isEmpty())return 1;
     if(argc==3&&QString::fromLocal8Bit(argv[1])=="--test-exception"){
         SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
         Crashes::root=QString::fromLocal8Bit(argv[2]);

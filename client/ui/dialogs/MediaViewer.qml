@@ -14,7 +14,8 @@ Popup {
     property int prior
     readonly property var file:list[pos]||({})
     readonly property bool movie:file.kind==="video"
-    readonly property string src:transfers[file.file]?.url||""
+    DownloadState {id:download;file:viewer.file}
+    readonly property string src:download.job.url||""
     function show(items,i){pos=i;list=items;zoom=1;open();contentItem.forceActiveFocus()}
     function step(d){pos=(pos+list.length+d)%list.length;zoom=1;contentItem.forceActiveFocus()}
     function expand(){if(!full){prior=win.visibility;win.showFullScreen()}else win.visibility=prior;full=!full}
@@ -48,8 +49,8 @@ Popup {
                 }
             }
         }
-        LabelText {anchors.centerIn:parent;visible:!viewer.src;text:transfers[viewer.file.file]?.state==="removed"?"Вложение удалено":"Загрузка…";color:accent}
-        MediaPlayer {id:player;source:viewer.movie?(transfers[viewer.file.file]?.url||""):"";autoPlay:true;videoOutput:movieView
+        LabelText {anchors.centerIn:parent;visible:!viewer.src;text:download.job.state==="removed"?"Вложение удалено":"Загрузка…";color:accent}
+        MediaPlayer {id:player;source:viewer.movie?viewer.src:"";autoPlay:true;videoOutput:movieView
             audioOutput:AudioOutput {id:soundtrack;volume:volumeSlider.value}
             onErrorOccurred:if(viewer.visible&&viewer.movie){viewer.close();notice="Ошибка воспроизведения"}}
         ToolIcon {anchors.right:parent.right;anchors.margins:10;anchors.top:parent.top;glyph:"\uf659";hint:"Закрыть";onClicked:viewer.close()}

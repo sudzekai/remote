@@ -37,7 +37,7 @@ set(BRIDGE_SOURCES
     app/bridge.cpp app/session.cpp app/accounts.cpp app/appearance.cpp
     app/audio.cpp app/video.cpp app/attachments.cpp)
 set(BRIDGE_HEADERS
-    app/crashes.h app/images.h app/bridge.h app/rules.h rtc.h audio.h video.h posters.h capture.h tray.h loopback.h)
+    app/crashes.h app/images.h app/transfers.h app/bridge.h app/rules.h rtc.h audio.h video.h posters.h capture.h tray.h loopback.h)
 add_library(RemoteCore OBJECT ${BRIDGE_SOURCES} ${BRIDGE_HEADERS}
     app/rules.cpp capture.cpp update.h admin.h compat.h)
 
@@ -70,6 +70,7 @@ qt_add_resources(RemoteCore ui PREFIX "/" FILES Main.qml remote.png bootstrap-ic
     ui/controls/Cover.qml
     ui/controls/CreatorMark.qml
     ui/controls/Field.qml
+    ui/controls/DownloadState.qml
     ui/controls/FileTile.qml
     ui/controls/LabelText.qml
     ui/controls/Level.qml
