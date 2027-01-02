@@ -106,7 +106,7 @@ ApplicationWindow {
     }
     function applyRoom(m){
         const same=activeId===m.serverId
-        switchingRoom=true;draftGuard=true;pageSeq++;pageBusy=false;pageTimeout.stop();queryDelay.stop()
+        switchingRoom=true;draftGuard=true;pager.reset();settlePage.stop()
         if(activeId&&activeId!==m.serverId){
             workspace[activeId]={y:messages.contentY-messages.originY,end:messages.atYEnd}
             composer.stopTyping()
@@ -509,32 +509,29 @@ ApplicationWindow {
     }
     property var servers: []
     ListModel { id: historyModel }
-    property bool older:false
-    property bool newer:false
-    property bool pageBusy:false
-    property int pageSeq:0
-    property string around:""
+    property alias older: pager.older
+    property alias newer: pager.newer
+    readonly property alias pageBusy: pager.busy
+    readonly property alias pageSeq: pager.sequence
     property bool switchingRoom:false
     readonly property int historyLimit:Math.min(depth,120)
+    HistoryPager {
+        id:pager
+        rows:historyModel
+        onExpired:win.notice="Не удалось загрузить сообщения"
+        onSearchDue:if(win.searching)win.requestPage()
+        onRequested:packet=>hub.send(packet)
+    }
     function requestPage(direction="",mid=""){
         if(!activeId||!connected||pendingView||resumeState)return
-        if(direction&&(!historyModel.count||pageBusy))return
-        const packet={op:"history",seq:++pageSeq,serverId:activeId}
-        if(direction==="before")packet.before=historyModel.get(0).mid
-        if(direction==="after")packet.after=historyModel.get(historyModel.count-1).mid
-        if(searching){packet.query=searchWords.text;packet.sender=bySender.text}
-        around=mid
-        if(mid)packet.around=mid
-        pageBusy=true;pageTimeout.restart();hub.send(packet)
+        pager.request(activeId,direction,mid,searching,searchWords.text,bySender.text)
     }
-    Timer {id:pageTimeout;interval:12000;onTriggered:{pageSeq++;pageBusy=false;notice="Не удалось загрузить сообщения"}}
-    Timer {id:queryDelay;interval:260;onTriggered:if(searching)requestPage()}
     function queryChanged(){
-        if(searching&&!switchingRoom){pageSeq++;pageBusy=true;queryDelay.restart()}
+        if(searching&&!switchingRoom)pager.scheduleSearch()
     }
     function appendPage(m){
-        if(m.seq!==pageSeq)return
-        pageBusy=false;pageTimeout.stop()
+        if(!pager.accept(m.seq))return
+        const around=pager.around
         const rows=m.history||[],before=m.mode==="before",after=m.mode==="after"
         const anchor=messages.atYBeginning&&historyModel.count?0:messages.indexAt(8,messages.contentY+1)
         const item=anchor>=0?messages.itemAtIndex(anchor):null
@@ -558,7 +555,7 @@ ApplicationWindow {
                 settlePage.restart()
             }
         }else if(around){
-            const mid=around;around=""
+            const mid=around
             if(original(mid))jumpTo(mid)
             else notice="Сообщение больше недоступно"
         }else scrollDown()
@@ -791,7 +788,7 @@ ApplicationWindow {
     onSearchingChanged:{
         if(switchingRoom)return
         if(searching){followEnd.stop();queryChanged()}
-        else{queryDelay.stop();if(activeId)requestPage()}
+        else{pager.reset();if(activeId)requestPage()}
     }
     MessageToast { id: toast }
     function removeHistoryRow(i) {
@@ -870,6 +867,7 @@ ApplicationWindow {
             mini.close();mini.cover="";callStats={};sentCounts={};liveSeconds=0;busy=false;connected=false;offlineNames=[];soundDialog.close();expanded=false;error=why;admin=false
             limits={};issuedCode="";moderationInfo=""
             limitDialog.close();deleteDialog.close();registration="open"
+            pager.reset();settlePage.stop()
             mediaMenu.close();sending=false;ping=-1;previewQueue=[];searching=false;searchWords.clear();bySender.clear();historyModel.clear();people=[];bans=[];avatars={};roomIcon="";roomBanner="";profileInfo="";serverDrawer.close();viewer.close();composer.clear();creator=false;memberMenu.close()
         }
         function onEventData(m) {
@@ -897,7 +895,7 @@ ApplicationWindow {
                 if(mini.uid===m.id)mini.close()
                 if(toast.sender===m.id)toast.hide()
                 for(let j=historyModel.count-1;j>=0;--j)if(historyModel.get(j).uid===m.id)removeHistoryRow(j)
-                const nextAvatars=Object.assign({},avatars);delete nextAvatars[m.id];avatars=nextAvatars
+                delete avatars[m.id];avatarsChanged()
                 if(memberMenu.targetId===m.id)memberMenu.close()
                 if(limitDialog.uid===m.id)limitDialog.close()
                 break
@@ -909,15 +907,18 @@ ApplicationWindow {
                 for(let k=historyModel.count-1;k>=0;--k)if(historyModel.get(k).mid===m.mid){removeHistoryRow(k);break}
                 break
             case "appearance":
-                roomIcon=m.icon?hub.roundAvatar(m.icon):""
+                roomIcon=m.icon||""
                 roomColors=Object.assign({},roomColors,{[activeId]:m.color||0})
                 roomIcons=Object.assign({},roomIcons,{[activeId]:m.icon||""})
                 roomBanner=m.banner||"";roomColor=m.color||0;bannerColor=m.bannerColor||0
                 break
             case "avatar":{
-                const copy=Object.assign({},avatars)
-                copy[m.id]=m.data?hub.roundAvatar(m.data):""
-                avatars=copy;break
+                if(avatars[m.id]!==m.data){
+                    if(m.data)avatars[m.id]=m.data
+                    else delete avatars[m.id]
+                    avatarsChanged()
+                }
+                break
             }
             case "profileResult":
                 profileInfo=m.text;notice=m.text
@@ -959,7 +960,7 @@ ApplicationWindow {
             case "voiceDenied":if(joined)toggleJoin();notice=m.text;break
             case "idle":if(joined)toggleJoin();notice="Отключено за неактивность";break
             case "historyPage":appendPage(m);break
-            case "reloadChat":pageSeq++;pageBusy=false;storageConfig(m);if(searching)queryChanged();break
+            case "reloadChat":pager.reset();storageConfig(m);if(searching)queryChanged();break
             case "chat":
                 if(m.roomCount!==undefined){
                     roomMessages=m.roomCount
@@ -967,7 +968,7 @@ ApplicationWindow {
                     counts[m.id]=m.sentCount;sentCounts=counts
                 }
                 typingStatus(m.id,false);addMessage(m,true);break
-            case "clear": pageSeq++;pageBusy=false;older=false;newer=false;replying="";toast.hide();historyModel.clear();break
+            case "clear": pager.reset();older=false;newer=false;replying="";toast.hide();historyModel.clear();break
             }
         }
     }
@@ -1078,7 +1079,7 @@ ApplicationWindow {
                     Rectangle {
                         id:leaveIcon;implicitWidth:44;implicitHeight:44;radius:10;color:roomIcon?"transparent":win.profilePalette[win.roomColor-1]||win.brandColor
                         LabelText {anchors.centerIn:parent;visible:!roomIcon;text:Array.from(serverName||"?")[0].toUpperCase();font.pixelSize:20;font.bold:true;color:leaveIcon.color.r*.299+leaveIcon.color.g*.587+leaveIcon.color.b*.114>.61?"#17171b":"white"}
-                        Image {anchors.fill:parent;source:roomIcon?hub.imageUrl(roomIcon):""}
+                        Image {anchors.fill:parent;source:roomIcon?hub.roundAvatar(roomIcon):""}
                     }
                     LabelText {Layout.fillWidth:true;Layout.minimumWidth:0;text:serverName;font.bold:true;font.pixelSize:16;elide:Text.ElideRight}
                 }

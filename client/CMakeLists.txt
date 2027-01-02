@@ -71,6 +71,7 @@ qt_add_resources(RemoteCore ui PREFIX "/" FILES Main.qml remote.png bootstrap-ic
     ui/controls/CreatorMark.qml
     ui/controls/Field.qml
     ui/controls/DownloadState.qml
+    ui/controls/HistoryPager.qml
     ui/controls/FileTile.qml
     ui/controls/LabelText.qml
     ui/controls/Level.qml

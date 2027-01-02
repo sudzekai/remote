@@ -106,6 +106,24 @@ struct Codec {
     }
 };
 
+// Decode every dependent frame in order, but wake the GUI only once per batch.
+class VideoFrames {
+    std::mutex mutex;
+public:
+    struct Batch {QVideoFrame frame;int completed=0;};
+    bool push(QVideoFrame frame){
+        std::lock_guard guard(mutex);
+        if(frame.isValid())batch.frame=std::move(frame);
+        return ++batch.completed==1;
+    }
+    Batch take(){
+        std::lock_guard guard(mutex);
+        return std::exchange(batch,Batch{});
+    }
+private:
+    Batch batch;
+};
+
 class Video: public QObject {
     Q_OBJECT
     Capture capture;
@@ -116,6 +134,7 @@ class Video: public QObject {
     QPointer<QVideoSink> sink;
     QThreadPool pool;
     Codec codec;
+    std::shared_ptr<VideoFrames> ready=std::make_shared<VideoFrames>();
     int revision=0,queued=0,height=1080,fps=60,frames=0;
     qint64 mark=0;
     bool recovering=false;
@@ -267,6 +286,7 @@ public:
     void stop(){
         wanted=false;targetRate=2000000;lastSlow=-3000;lastIncrease=0;thumbnail={};sharing=false;++revision;
         if(camera){camera->stop();session.reset();camera.reset();}
+        ready=std::make_shared<VideoFrames>();
         queued=0;recovering=false;congested=false;capture.stop();
         pool.clear();pool.start([this]{codec.reset();});
         if(sink)sink->setVideoFrame({});
@@ -285,11 +305,13 @@ public:
             recovering=false;
         }
         ++queued;
-        pool.start([this,data,seq=revision]{
-            auto frame=codec.decode(data);
-            QMetaObject::invokeMethod(this,[this,seq,frame]{
+        pool.start([this,data,seq=revision,frames=ready]{
+            if(!frames->push(codec.decode(data)))return;
+            QMetaObject::invokeMethod(this,[this,seq,frames]{
                 if(seq!=revision)return;
-                --queued;sample(frame);if(frame.isValid()&&sink)sink->setVideoFrame(frame);
+                const auto [frame,completed]=frames->take();
+                queued-=completed;
+                sample(frame);if(seq==revision&&frame.isValid()&&sink)sink->setVideoFrame(frame);
             });
         });
     }

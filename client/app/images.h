@@ -1,5 +1,7 @@
 #pragma once
 #include <QQuickImageProvider>
+#include <QPainter>
+#include <QPainterPath>
 #include <QImageReader>
 #include <QCache>
 #include <QMutex>
@@ -13,6 +15,39 @@ class Images final : public QQuickImageProvider {
     static inline std::atomic<qsizetype> used=0;
     static inline QMutex lock;
     QCache<QByteArray,QImage> cache{48LL<<20};
+    struct Portrait {
+        QByteArray encoded;
+        int width,height;
+        qreal radius;
+        QSize bounds;
+    };
+    static inline QMutex sourceLock;
+    static inline QCache<QByteArray,Portrait> sources{24LL<<20};
+
+    static QImage render(const Portrait &portrait){
+        const auto &[encoded,width,height,radius,bounds]=portrait;
+        QBuffer source;
+        source.setData(QByteArray::fromBase64(encoded));
+        source.open(QIODevice::ReadOnly);
+        QImageReader reader(&source,"JPEG");
+        const auto size=reader.size();
+        if(size.isEmpty()||size.width()>bounds.width()||size.height()>bounds.height())return {};
+        if(used+qint64(size.width()*size.height()+width*height)*4>limit)return {};
+        const auto image=reader.read();
+        if(image.isNull())return {};
+        const auto crop=QSizeF(width,height).scaled(image.size(),Qt::KeepAspectRatio);
+        const QRectF region((image.width()-crop.width())/2,(image.height()-crop.height())/2,crop.width(),crop.height());
+        QImage photo(width,height,QImage::Format_ARGB32_Premultiplied);
+        photo.fill(Qt::transparent);
+        QPainter painter(&photo);
+        painter.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+        QPainterPath mask;
+        mask.addRoundedRect(QRectF(photo.rect()),radius,radius);
+        painter.setClipPath(mask);
+        painter.drawImage(QRectF(photo.rect()),image,region);
+        painter.end();
+        return retain(std::move(photo));
+    }
     static void release(void *context){
         auto image=static_cast<QImage*>(context);
         used-=image->sizeInBytes();
@@ -20,7 +55,22 @@ class Images final : public QQuickImageProvider {
     }
 public:
     Images():QQuickImageProvider(Image,ForceAsynchronousImageLoading){}
-    void clear(){QMutexLocker guard(&lock);cache.clear();}
+    void clear(){
+        QMutexLocker guard(&lock);
+        cache.clear();
+        QMutexLocker sourceGuard(&sourceLock);
+        sources.clear();
+    }
+    static QString roundedUrl(const QString &data,int width,int height,qreal radius,bool banner){
+        if(data.isEmpty()||data.size()>(banner?512:256)*1024||width<1||height<1||width>1200||height>600)return {};
+        const auto encoded=data.toLatin1();
+        const auto key="rounded-"+QCryptographicHash::hash(encoded,QCryptographicHash::Sha256).toHex()
+            +"-"+QByteArray::number(width)+"-"+QByteArray::number(height)+"-"+QByteArray::number(radius)+(banner?"b":"a");
+        QMutexLocker guard(&sourceLock);
+        if(!sources.object(key))
+            sources.insert(key,new Portrait{encoded,width,height,radius,banner?QSize(1200,600):QSize(512,512)},encoded.size());
+        return "image://media/"+QString::fromLatin1(key);
+    }
     static qsizetype bytes(){return used.load();}
     static QImage read(QImageReader &reader){
         QMutexLocker guard(&lock);
@@ -39,6 +89,22 @@ private:
     }
 public:
     QImage requestImage(const QString &id,QSize *size,const QSize &requested)override{
+        if(id.startsWith("rounded-")){
+            const auto key=id.toLatin1();
+            QMutexLocker guard(&lock);
+            if(auto *hit=cache.object(key)){if(size)*size=hit->size();return *hit;}
+            QMutexLocker sourceGuard(&sourceLock);
+            const auto *source=sources.object(key);
+            if(!source)return {};
+            const auto portrait=*source;
+            sourceGuard.unlock();
+            if(used+(6LL<<20)>limit)cache.clear();
+            auto image=render(portrait);
+            if(image.isNull())return {};
+            if(size)*size=image.size();
+            cache.insert(key,new QImage(image),image.sizeInBytes());
+            return image;
+        }
         const auto url=QUrl::fromEncoded(QByteArray::fromBase64(id.toLatin1(),QByteArray::Base64UrlEncoding));
         const int width=qBound(1,requested.width()>0?requested.width():2560,4096);
         const auto key=QCryptographicHash::hash(id.toLatin1(),QCryptographicHash::Sha256)+QByteArray::number(width);

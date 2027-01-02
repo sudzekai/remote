@@ -408,7 +408,30 @@ int main(int argc, char **argv) {
     if(video.idle())return 1;
     video.detach(&sink);
     if(!video.idle())return 1;
+    VideoFrames ready;
+    for(int i=0;i<16;++i){
+        QVideoFrame frame(QVideoFrameFormat({128,72},QVideoFrameFormat::Format_YUV420P));
+        frame.setStartTime(i);
+        if(ready.push(frame)!=(i==0))return 1;
+    }
+    if(ready.push({}))return 1;
+    const auto batch=ready.take();
+    if(batch.completed!=17||batch.frame.startTime()!=15||!ready.push({}))return 1;
     Images images;
+    {
+        QImage photo(256,256,QImage::Format_RGB32);photo.fill(Qt::red);
+        QBuffer jpeg;jpeg.open(QIODevice::WriteOnly);
+        if(!photo.save(&jpeg,"JPEG"))return 1;
+        const auto data=QString::fromLatin1(jpeg.data().toBase64());
+        const auto url=bridge.roundAvatar(data);
+        if(url.size()>120||!url.startsWith("image://media/rounded-"))return 1;
+        const auto first=images.requestImage(url.section('/',3),nullptr,{});
+        const auto second=images.requestImage(bridge.roundAvatar(data).section('/',3),nullptr,{});
+        if(first.size()!=QSize(192,192)||first.constBits()!=second.constBits()||first.pixelColor(0,0).alpha())return 1;
+        if(images.requestImage(bridge.roundBanner(data,120,60,8).section('/',3),nullptr,{}).size()!=QSize(240,120))return 1;
+        if(!images.requestImage(bridge.roundAvatar("invalid").section('/',3),nullptr,{}).isNull())return 1;
+    }
+    images.clear();
     for(int i=0;i<80;i++){
         QImage sample(512,512,QImage::Format_RGB32);sample.fill(i);
         auto path=data.filePath(QString::number(i)+".png");
@@ -429,6 +452,7 @@ int main(int argc, char **argv) {
     check("roomSkeleton.item && roomSkeleton.visible && !stage.visible");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("skeleton.png");
     check("applyRoom({serverId:'one',name:'First?',admin:true,history:[]});composer.text='draft';activeId==='one'");
+    check("pager.scheduleSearch();const oldSequence=pageSeq;pager.reset();!pageBusy && !pager.accept(oldSequence) && !pager.delay.running");
     check("viewRoom('two');pendingView==='two'");
     check("applyRoom({serverId:'two',name:'Second',history:[]});composer.text===''");
     check("viewRoom('one');pendingView==='one'");

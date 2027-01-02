@@ -2,8 +2,6 @@
 #include "crashes.h"
 #include <commdlg.h>
 #include "images.h"
-#include <QPainter>
-#include <QPainterPath>
 #include <QBuffer>
 #include <QClipboard>
 #include <QSaveFile>
@@ -65,36 +63,12 @@ bool Bridge::exportTheme(QVariantMap data) {
 }
 
 QString Bridge::roundAvatar(QString data) {
-    return roundedImage(data,192,192,192*.28,QSize(512,512));
+    return Images::roundedUrl(data,192,192,192*.28,false);
 }
 
 QString Bridge::roundBanner(QString data,int width,int height,int radius) {
     if(width<1||height<1||width>600||height>300)return {};
-    return roundedImage(data,width*2,height*2,radius*2,QSize(1200,600));
-}
-
-QString Bridge::roundedImage(const QString &data,int width,int height,qreal radius,QSize bounds) {
-    QByteArray raw=QByteArray::fromBase64(data.toLatin1());
-    QBuffer source(&raw);source.open(QIODevice::ReadOnly);
-    QImageReader reader(&source,"JPEG");
-    const auto size=reader.size();
-    if(!size.isValid()||size.width()>bounds.width()||size.height()>bounds.height())return {};
-    auto image=Images::read(reader);
-    if(image.isNull())return {};
-    const auto crop=QSizeF(width,height).scaled(image.size(),Qt::KeepAspectRatio);
-    const QRectF region((image.width()-crop.width())/2,(image.height()-crop.height())/2,crop.width(),crop.height());
-    QImage photo(width,height,QImage::Format_ARGB32_Premultiplied);
-    photo.fill(Qt::transparent);
-    QPainter painter(&photo);
-    painter.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
-    QPainterPath mask;
-    mask.addRoundedRect(QRectF(photo.rect()),radius,radius);
-    painter.setClipPath(mask);
-    painter.drawImage(QRectF(photo.rect()),image,region);
-    painter.end();
-    QByteArray png;QBuffer output(&png);output.open(QIODevice::WriteOnly);
-    if(!photo.save(&output,"PNG"))return {};
-    return "data:image/png;base64,"+QString::fromLatin1(png.toBase64());
+    return Images::roundedUrl(data,width*2,height*2,radius*2,true);
 }
 
 QVariantMap Bridge::selectImage(bool banner,bool personal) {

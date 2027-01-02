@@ -222,6 +222,7 @@ Popup {
                     RemoteButton {text:"Выйти из аккаунта";danger:true;onClicked:{soundDialog.close();hub.logout()}}
                     RemoteButton {visible:!creator;danger:true;text:"Удалить аккаунт";onClicked:deleteDialog.ask("deleteSelf",me)}
                 }
+                LabelText {text:"После выхода черновики и скачанные файлы останутся на этом компьютере.";color:win.dim;Layout.fillWidth:true;wrapMode:Text.Wrap}
                 LabelText {visible:!!profileInfo;text:profileInfo;color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
             }
             ColumnLayout {
@@ -482,7 +483,7 @@ Popup {
                 }
                 Field {id:editRoom;maximumLength:40;placeholderText:"Название сервера";Layout.fillWidth:true}
                 RowLayout {
-                    RemoteButton {text:"Аватар";onClicked:{const r=hub.selectImage(false);if(r.data){iconData=r.data;previewLogo=hub.roundAvatar(iconData);logoDirty=true}}}
+                    RemoteButton {text:"Аватар";onClicked:{const r=hub.selectImage(false);if(r.data){iconData=r.data;previewLogo=iconData;logoDirty=true}}}
                     RemoteButton {text:"Удалить";onClicked:{iconData="";previewLogo="";logoDirty=true}}
                     RemoteButton {text:"Баннер";onClicked:{const r=hub.selectImage(true);if(r.data){previewCover=r.data;coverDirty=true}}}
                     RemoteButton {text:"Сбросить";onClicked:{previewCover="";coverDirty=true}}

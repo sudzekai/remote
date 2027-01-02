@@ -99,7 +99,7 @@ Rectangle {
                         color:win.callSecurity==="ready"?positive:win.dim
                         HoverHandler {id:securityHint}
                         ToolTip.visible:securityHint.hovered
-                        ToolTip.text:win.callSecurity==="ready"?"Сквозное шифрование включено":"Автоматический обмен ключами"
+                        ToolTip.text:win.callSecurity==="ready"?"Сквозное шифрование звонка. Чат и файлы доступны серверу.":win.callSecurity==="denied"?"Не удалось защитить звонок":"Обмен ключами звонка"
                     }
                     ToolIcon {voiceControl:true;
                         visible:joined;glyph:"\uf5bf";hint:"Выйти из голосового";danger:true

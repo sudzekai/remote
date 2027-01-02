@@ -170,7 +170,6 @@ public:
     Q_INVOKABLE void notifications(int mode);
     Q_INVOKABLE QString roundAvatar(QString data);
     Q_INVOKABLE QString roundBanner(QString data,int width,int height,int radius);
-    static QString roundedImage(const QString &data,int width,int height,qreal radius,QSize bounds);
     Q_INVOKABLE QVariantMap selectImage(bool banner,bool personal=false);
     Q_INVOKABLE QString avatar();
     Q_INVOKABLE void send(QVariantMap data);

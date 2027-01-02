@@ -92,7 +92,7 @@ ColumnLayout {
                 }
                 Image {
                     anchors.fill:parent;visible:!!row.icon;mipmap:true
-                    source:row.icon?hub.imageUrl(hub.roundBanner(row.icon,rail.side,rail.side,10)):""
+                    source:row.icon?hub.roundBanner(row.icon,rail.side,rail.side,10):""
                 }
                 Rectangle {anchors.fill:parent;radius:10;color:hit.containsMouse?"#22ffffff":"transparent"}
                 Rectangle {
