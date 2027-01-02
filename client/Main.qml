@@ -275,6 +275,27 @@ ApplicationWindow {
     property string focused:""
     property var shots:({})
     property var showCamera:({})
+    readonly property string cameraViewer:accountUid||me
+    property var cameraLayout:({})
+    function loadCameraLayout(){
+        cameraLayout=focused?hub.cameraLayout(cameraViewer,focused):({})
+    }
+    onCameraViewerChanged:loadCameraLayout()
+    readonly property bool cameraOverlayOn:cameraLayout.hidden!==true
+    function updateCameraLayout(values){
+        if(!focused)return
+        cameraLayout=Object.assign({},cameraLayout,values)
+        hub.saveCameraLayout(cameraViewer,focused,cameraLayout)
+    }
+    function switchFeed(uid,useCamera){
+        showCamera=Object.assign({},showCamera,{[uid]:useCamera})
+        if(videoFull&&focused===uid)focusFeed=(useCamera?"C":"V")+uid
+    }
+    readonly property bool watchingVideo:voiceSpace&&!pendingView&&!adminPanel.visible&&win.visible&&win.visibility!==Window.Minimized
+    readonly property var watchedFeeds:joined&&watchingVideo
+        ?rules.liveFeeds(voicePeople,me,focused,videoFull,showCamera,cameraOverlayOn):[]
+    onCameraOverlayOnChanged:if(watchDelay)watchDelay.restart()
+    onWatchingVideoChanged:if(watchDelay)watchDelay.restart()
     readonly property string firstScreen:feeds.find(k=>k[0]==="V")||""
     function openVoice(){
         if(joined&&activeId!==voiceId){serverPrompt.showFor(true);return}
@@ -293,8 +314,7 @@ ApplicationWindow {
         id:watchDelay;interval:85
         onTriggered:{
             if(!joined){hub.keepAwake(false);previewQueue=[];return}
-            const live=voiceSpace&&!adminPanel.visible&&win.visible&&win.visibility!==Window.Minimized
-                ? rules.liveFeeds(voicePeople,me,focused,videoFull,showCamera) : []
+            const live=watchedFeeds
             hub.keepAwake(presenting||(win.visibility!==Window.Minimized&&live.some(k=>k[0]==="V")))
             hub.send({op:"watch",live:live,stills:previewQueue})
             previewQueue=[]
@@ -306,7 +326,7 @@ ApplicationWindow {
         watchDelay.restart()
     }
     onShowCameraChanged:watchDelay.restart()
-    onFocusedChanged:watchDelay.restart()
+    onFocusedChanged:{loadCameraLayout();watchDelay.restart()}
     onVideoFullChanged:watchDelay.restart()
     Connections {target:win;function onVisibilityChanged(){watchDelay.restart()}}
     Connections {target:adminPanel;function onVisibleChanged(){watchDelay.restart()}}
@@ -324,7 +344,9 @@ ApplicationWindow {
                 if(shots[k])remaining[k]=shots[k]
                 else if(voiceSpace||k===keys[0])still(k)
             }
-            shots=remaining;feeds=keys;showCamera={};watchDelay.restart()
+            const preferences={}
+            for(const p of voicePeople)if(p.camera&&p.screen&&showCamera[p.id])preferences[p.id]=true
+            shots=remaining;feeds=keys;showCamera=preferences;watchDelay.restart()
         }
     }
     onJoinedChanged:{if(!joined){callSecurity="waiting";speakers=[];backToChat()}syncFeeds()}

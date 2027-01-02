@@ -73,7 +73,7 @@ QVariantList ClientRules::attachments(const QVariantMap &message) {
 }
 
 QStringList ClientRules::liveFeeds(QVariantList members, QString self, QString focus,
-                                   bool fullscreen, QVariantMap cameraPreference) const {
+                                   bool fullscreen, QVariantMap cameraPreference, bool overlay) const {
     QStringList live;
     for (const auto &item : members) {
         const auto member = item.toMap();
@@ -81,7 +81,10 @@ QStringList ClientRules::liveFeeds(QVariantList members, QString self, QString f
         if (id == self || (fullscreen && id != focus)) continue;
         const bool camera = member.value("camera").toBool();
         if (member.value("screen").toBool() && !(camera && cameraPreference.value(id).toBool())) {
-            if (id == focus) live.append("V"+id);
+            if (id == focus) {
+                live.append("V"+id);
+                if (camera && overlay) live.append("C"+id);
+            }
         } else if (camera) {
             live.append("C"+id);
         }

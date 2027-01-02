@@ -6,7 +6,7 @@ class ClientRules final : public QObject {
     Q_OBJECT
 public:
     Q_INVOKABLE QStringList liveFeeds(QVariantList members, QString self, QString focus,
-                                      bool fullscreen, QVariantMap cameraPreference) const;
+                                      bool fullscreen, QVariantMap cameraPreference, bool overlay) const;
     Q_INVOKABLE QVariantMap resolveServer(QVariantList servers, int current, QString address,
                                           QString tls, QString room, QVariantMap event) const;
     Q_INVOKABLE bool matches(QString uid, QString author, QString text, QString sender, QString query) const;

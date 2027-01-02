@@ -2,6 +2,21 @@
 #include "crashes.h"
 #include <QBuffer>
 
+static QString cameraLayoutKey(QString address,QString viewer,QString publisher) {
+    const QJsonArray tuple{address.toLower(),viewer,publisher};
+    return "cameraLayout/"+QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(tuple).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+}
+
+QVariantMap Bridge::cameraLayout(QString viewer,QString publisher) const {
+    return settings.value(cameraLayoutKey(loginAddress,viewer,publisher)).toMap();
+}
+
+void Bridge::saveCameraLayout(QString viewer,QString publisher,QVariantMap layout) {
+    if(viewer.isEmpty()||publisher.isEmpty())return;
+    settings.setValue(cameraLayoutKey(loginAddress,viewer,publisher),layout);
+    settings.sync();
+}
+
 void Bridge::receiveMedia(const QByteArray &line) {
     int i=line.indexOf('|');
     if(!joined||i<=0||i>32||line.size()<i+3)return;

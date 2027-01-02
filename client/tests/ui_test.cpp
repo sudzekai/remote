@@ -158,11 +158,15 @@ int main(int argc, char **argv) {
     {
         Bridge previous(tray,journal.path());
         previous.storeDraft("alice","one","**draft**","123");
+        previous.saveCameraLayout("alice","bob",{{"left",0.7},{"down",0.3},{"scale",0.25},{"hidden",true}});
     }
     {
         Bridge next(tray,journal.path());
         if(next.loadDraft("alice","one")["reply"]!="123"||next.loadDraft("alice","one")["text"]!="**draft**"||
            !next.loadDraft("bob","one").isEmpty()||!next.loadDraft("alice","two").isEmpty())return 1;
+        const auto layout=next.cameraLayout("alice","bob");
+        if(layout["scale"].toDouble()!=0.25||layout["left"].toDouble()!=0.7||layout["down"].toDouble()!=0.3||
+           !layout["hidden"].toBool()||!next.cameraLayout("alice","other").isEmpty()||!next.cameraLayout("other","bob").isEmpty())return 1;
         next.storeDraft("alice","one","","");
         if(!next.loadDraft("alice","one").isEmpty())return 1;
     }
@@ -196,8 +200,8 @@ int main(int argc, char **argv) {
     check("rules.sortedFiles([{digest:'x',size:1},{digest:'x',size:3},{size:9}],1,true)[0].size===3");
     check("rules.sortedFiles([{size:1},{size:2}],0,true).length===0");
     check("hub.messageFiles({file:'old',filename:'clip.M4V',removed:true})[0].kind==='video'");
-    check("rules.liveFeeds([{id:'b',screen:true,camera:true},{id:'a',camera:true}],'a','b',false,{}).join()==='Vb'");
-    check("rules.liveFeeds([{id:'b',screen:true,camera:true},{id:'c',camera:true}],'a','b',true,{b:true}).join()==='Cb'");
+    check("rules.liveFeeds([{id:'b',screen:true,camera:true},{id:'a',camera:true}],'a','b',false,{},true).join()==='Vb,Cb'");
+    check("rules.liveFeeds([{id:'b',screen:true,camera:true},{id:'c',camera:true}],'a','b',true,{b:true},false).join()==='Cb'");
     check("soundDialog.open(); soundDialog.visible");
     check("reportsDialog.show(false); reportsDialog.rows.length===1 && !!reportsDialog.current");
     if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("report.png");
@@ -243,6 +247,74 @@ int main(int argc, char **argv) {
     check("hub.reconnecting(2,2); composer.text==='draft' && retryAttempt===2");
     check("restoreVoice(); !resumeState && composer.text==='draft'");
     check("joined=true; people=[{id:'bob',name:'Bob',voice:true,screen:true,camera:true}]; voiceSpace=true; focused='bob'; showCamera={bob:true}; feeds.includes('Vbob')");
+    check("switchFeed('bob',false);watchedFeeds.join()==='Vbob,Cbob'");
+    auto visual=[&](QString name){
+        auto search=[&](auto &&self,QQuickItem *node)->QQuickItem*{
+            if(node->objectName()==name)return node;
+            for(auto child:node->childItems())if(auto item=self(self,child))return item;
+            return nullptr;
+        };
+        return search(search,window->contentItem());
+    };
+    auto overlay=[&]{return visual("floatingCamera");};
+    auto moveMouse=[&](QEvent::Type type,QPointF pos){
+        QMouseEvent event(type,pos,window->mapToGlobal(pos),type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
+                          type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(window,&event);
+    };
+    auto dragOverlay=[&](QPointF from,QPointF delta){
+        moveMouse(QEvent::MouseButtonPress,from);
+        moveMouse(QEvent::MouseMove,from+delta);
+        moveMouse(QEvent::MouseButtonRelease,from+delta);
+    };
+    auto clickTool=[&](QString name){
+        auto item=visual(name);
+        if(!item||!item->isVisible()){failed=true;return;}
+        const auto p=item->mapToScene(item->boundingRect().center());
+        moveMouse(QEvent::MouseButtonPress,p);moveMouse(QEvent::MouseButtonRelease,p);
+    };
+    auto frame=overlay();
+    if(!frame){fprintf(stderr,"no floating camera\n");return 1;}
+    auto inside=[&]{
+        auto f=overlay();
+        return f&&f->x()>=0&&f->y()>=0&&f->x()+f->width()<=f->parentItem()->width()+.01&&f->y()+f->height()<=f->parentItem()->height()+.01;
+    };
+    if(frame->x()>11||frame->y()<frame->parentItem()->height()/2||!inside())return 1;
+    auto injectFrame=[&](QString itemName,QSize size,QColor color){
+        auto item=visual(itemName);
+        if(!item)return false;
+        auto sink=item->property("videoSink").value<QVideoSink*>();
+        if(!sink)return false;
+        QImage pixels(size,QImage::Format_RGB32);pixels.fill(color);
+        sink->setVideoFrame(QVideoFrame(pixels));
+        return true;
+    };
+    if(!injectFrame("mainVideo",{1280,720},QColor("#304463"))||!injectFrame("overlayVideo",{640,480},QColor("#477F71")))return 1;
+    check("voiceSpace && cameraOverlayOn");
+    if(qEnvironmentVariableIsSet("REMOTE_UI_CAPTURE"))window->grabWindow().scaledToWidth(1000).save("pip321.png");
+    if(!inside()||qAbs(frame->width()/frame->height()-4./3.)>.001){fprintf(stderr,"aspect failed\n");return 1;}
+    const auto oldWidth=frame->width();
+    dragOverlay(frame->mapToScene({oldWidth-8,8}),{60,-32});
+    if(frame->width()<=oldWidth||qAbs(frame->width()/frame->height()-4./3.)>.001){fprintf(stderr,"resize failed %f -> %f height %f at %f,%f\n",oldWidth,frame->width(),frame->height(),frame->x(),frame->y());return 1;}
+    dragOverlay(frame->mapToScene(frame->boundingRect().center()),{135,-115});
+    if(frame->x()<100||!inside()){fprintf(stderr,"drag failed\n");return 1;}
+    check("cameraLayout.left>0 && cameraLayout.down<1 && cameraLayout.scale>0.28 && !hub.cameraLayout('other','bob').scale");
+    clickTool("overlayToggle");
+    check("!cameraOverlayOn && watchedFeeds.join()==='Vbob'");
+    check("focused='';!watchedFeeds.length");
+    check("focused='bob';!cameraOverlayOn && watchedFeeds.join()==='Vbob' && cameraLayout.left>0");
+    if(overlay())return 1;
+    clickTool("overlayToggle");
+    check("cameraOverlayOn && watchedFeeds.join()==='Vbob,Cbob'");
+    if(!inside()||overlay()->x()<100||overlay()->width()<=oldWidth)return 1;
+    check("enlarge('Vbob');videoFull && watchedFeeds.join()==='Vbob,Cbob'");
+    if(!inside())return 1;
+    dragOverlay(overlay()->mapToScene(overlay()->boundingRect().center()),{4000,4000});
+    check("setVideoFull(false);width=1060;height=685;!videoFull");
+    if(!inside())return 1;
+    check("width=1300;height=810;true");
+    clickTool("switchFeed");
+    check("showCamera.bob && watchedFeeds.join()==='Cbob'");
     check("hub.reconnecting(1,1); !joined && resumeState.cameras.bob && resumeState.focused==='bob'");
     check("joined=true; restoreView(resumeState); voiceSpace && focused==='bob' && showCamera.bob && feeds.includes('Vbob')");
     check("joined=false; resumeState=null; reconnectDialog.close(); !voiceSpace");

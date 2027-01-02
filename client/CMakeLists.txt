@@ -104,6 +104,7 @@ qt_add_resources(RemoteCore ui PREFIX "/" FILES Main.qml remote.png bootstrap-ic
     ui/dialogs/UpdateDialog.qml
     ui/pages/LoginPage.qml
     ui/pages/RoomPage.qml
+    ui/controls/CameraOverlay.qml
     ui/panels/MembersPanel.qml
     ui/panels/MessageToast.qml
     ui/panels/ServerDrawer.qml

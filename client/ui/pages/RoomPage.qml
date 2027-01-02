@@ -64,6 +64,8 @@ Rectangle {
                     readonly property bool chosen:focused===uid
                     readonly property bool screen:!!modelData.screen&&(!modelData.camera||!showCamera[uid])
                     readonly property bool cam:!!modelData.camera&&!screen
+                    readonly property bool both:!!modelData.camera&&!!modelData.screen
+                    readonly property bool overlayVisible:chosen&&screen&&both&&win.cameraOverlayOn&&win.watchingVideo
                     readonly property string stream:!voiceSpace?"":screen&&chosen?"V"+uid:cam?"C"+uid:""
                     readonly property int pos:index-(index>screenView.focusIndex?1:0)
                     readonly property int row:Math.floor(index/screenView.cols)
@@ -88,10 +90,10 @@ Rectangle {
                     VideoOutput {
                         layer.enabled:visible&&!win.videoFull
                         layer.effect:MultiEffect {maskEnabled:true;maskSource:streamMask}
-                        id:picture;anchors.fill:parent;anchors.margins:videoFull?0:4;visible:!!tile.stream
+                        id:picture;objectName:tile.chosen?"mainVideo":"";anchors.fill:parent;anchors.margins:videoFull?0:4;visible:!!tile.stream
                         fillMode:VideoOutput.PreserveAspectFit
                         function bindVideo(){hub.detachSink(videoSink);clearOutput();if(watching&&tile.stream)hub.attach(tile.stream,videoSink)}
-                        readonly property bool watching:visible&&win.visible&&!adminPanel.visible&&win.visibility!==Window.Minimized
+                        readonly property bool watching:visible&&win.watchingVideo
                         Component.onCompleted:bindVideo()
                         Timer {id:rebind;interval:0;onTriggered:picture.bindVideo()}
                         onWatchingChanged:rebind.restart()
@@ -118,17 +120,38 @@ Rectangle {
                         onPositionChanged:hideTools.restart()
                         onClicked:{if(videoFull)setVideoFull(false);else focused=tile.chosen?"":tile.uid}
                     }
-                    ToolIcon {
-                        anchors.right:parent.right;anchors.top:parent.top;anchors.margins:7
-                        visible:!videoFull&&!!tile.modelData.camera&&!!tile.modelData.screen
-                        glyph:tile.screen?"\uf21c":"\uf301";hint:tile.screen?"Камера":"Экран"
-                        onClicked:{let copy=Object.assign({},showCamera);copy[tile.uid]=tile.screen;showCamera=copy}
+                    Loader {
+                        anchors.fill:picture
+                        active:tile.overlayVisible
+                        sourceComponent:CameraOverlay {
+                            stream:"C"+tile.uid
+                            viewRect:picture.contentRect
+                            onInteracted:hideTools.restart()
+                        }
+                    }
+                    Row {
+                        id:videoActions
+                        anchors.right:parent.right;anchors.top:parent.top;anchors.margins:8;spacing:6
+                        visible:tile.both&&(!videoFull||hideTools.running||actionHover.hovered)
+                        HoverHandler {id:actionHover}
+                        ToolIcon {
+                            objectName:tile.chosen?"overlayToggle":""
+                            visible:tile.chosen&&tile.screen
+                            glyph:win.cameraOverlayOn?"\uf340":"\uf341"
+                            hint:win.cameraOverlayOn?"Скрыть камеру":"Показать камеру"
+                            onClicked:{win.updateCameraLayout({hidden:win.cameraOverlayOn});hideTools.restart()}
+                        }
+                        ToolIcon {
+                            objectName:tile.chosen?"switchFeed":""
+                            glyph:tile.screen?"\uf21c":"\uf301";hint:tile.screen?"Переключиться на камеру":"Демонстрация экрана"
+                            onClicked:{win.switchFeed(tile.uid,tile.screen);hideTools.restart()}
+                        }
                     }
                     RowLayout {
                         anchors.bottom:parent.bottom;anchors.right:parent.right;anchors.margins:10
-                        visible:tile.chosen&&tile.screen&&tile.uid!==me&&(!videoFull||hideTools.running||gain.pressed)
+                        visible:tile.chosen&&tile.uid!==me&&(tile.screen||videoFull)&&(!videoFull||hideTools.running||gain.pressed)
                         Rectangle {
-                            implicitWidth:180;implicitHeight:38;radius:10;color:surface
+                            visible:tile.screen;implicitWidth:180;implicitHeight:38;radius:10;color:surface
                             RowLayout {
                                 anchors.fill:parent;anchors.margins:6
                                 ScreenLevel {id:gain;member:tile.uid}

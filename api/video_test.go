@@ -54,6 +54,39 @@ func TestConcurrentStreams(t *testing.T) {
 	}
 }
 
+func TestCameraOverlayPerViewer(t *testing.T) {
+	s := testSpace(t)
+	s.online = map[string]*peer{}
+	for _, id := range []string{"host", "first", "second"} {
+		media, err := rtc.NewSession(nil, id, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer media.Close()
+		s.online[id] = &peer{space: s, id: id, voice: true, media: media, out: make(chan []byte, 64)}
+	}
+	host, a, b := s.online["host"], s.online["first"], s.online["second"]
+	host.screen, host.camera = true, true
+	tracks := host.media.Sources
+	both := request{Live: []string{"Vhost", "Chost"}}
+	screen := request{Live: []string{"Vhost"}}
+	a.watch(both)
+	b.watch(both)
+	a.watch(screen)
+	if a.subscriptions()[tracks['C']] || !a.subscriptions()[tracks['V']] || !a.subscriptions()[tracks['S']] ||
+		!b.subscriptions()[tracks['C']] || !b.subscriptions()[tracks['V']] || !host.sendCam {
+		t.Fatal("one viewer hiding the camera affected another viewer or the screen")
+	}
+	b.watch(screen)
+	if host.sendCam || !host.sendScreen {
+		t.Fatal("camera demand remained without viewers")
+	}
+	a.watch(both)
+	if !host.sendCam || !a.subscriptions()[tracks['C']] || b.subscriptions()[tracks['C']] {
+		t.Fatal("camera not restored independently")
+	}
+}
+
 func TestPreviewOnce(t *testing.T) {
 	s := testSpace(t)
 	p := &peer{space: s, id: "p", voice: true, screen: true, out: make(chan []byte, 20)}
